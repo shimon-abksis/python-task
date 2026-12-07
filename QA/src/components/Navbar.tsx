@@ -6,7 +6,8 @@ import {
   Flame,
   Home,
   Layers,
-  Menu
+  Menu,
+  Search
 } from 'lucide-react';
 import { StdIssue } from '../types/std';
 import { useMobileBackHandler } from '../utils/modalViewportAndBack';
@@ -23,6 +24,7 @@ export interface NavbarProps {
   isDesktopSidebarOpen: boolean;
   isMobileSidebarOpen: boolean;
   onToggleMobileSidebar: () => void;
+  onOpenCommandPalette?: () => void;
   onOpenProfileModal: () => void;
 }
 
@@ -89,6 +91,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   isDesktopSidebarOpen,
   isMobileSidebarOpen,
   onToggleMobileSidebar,
+  onOpenCommandPalette,
   onOpenProfileModal
 }) => {
   const [isSwitcherOpen, setIsSwitcherOpen] = useState(false);
@@ -333,8 +336,27 @@ export const Navbar: React.FC<NavbarProps> = ({
           )}
         </div>
 
-        {/* LEFT (RTL End): Full name on HOME (even on phones) & sm+; initials-only on < sm ONLY inside a system */}
-        <div className="flex items-center shrink-0 sm:justify-self-end">
+        {/* LEFT (RTL End): Compact desktop Ctrl+K pill + User Name Pill (zero mobile header clutter!) */}
+        <div className="flex items-center gap-2 shrink-0 sm:justify-self-end">
+          {onOpenCommandPalette && (
+            <button
+              type="button"
+              onClick={onOpenCommandPalette}
+              title="חיפוש גלובלי ופקודות מהירות (Ctrl+K)"
+              aria-label="פתח חיפוש מהיר (Ctrl+K)"
+              className="hidden md:inline-flex items-center gap-2 h-9 px-3 rounded-full bg-slate-100/90 hover:bg-slate-200/80 dark:bg-slate-800/90 dark:hover:bg-slate-700/80 border border-slate-200/80 dark:border-slate-700/80 text-xs font-bold text-slate-600 dark:text-slate-300 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            >
+              <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+              <span className="hidden xl:inline">חיפוש מהיר</span>
+              <kbd
+                dir="ltr"
+                className="px-1.5 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700 text-[10px] font-mono font-extrabold text-slate-500 dark:text-slate-300"
+              >
+                Ctrl+K
+              </kbd>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onOpenProfileModal}

@@ -45,6 +45,19 @@ import { McpConnectModal } from './components/McpConnectModal';
 import { AdminMcpModal } from './components/AdminMcpModal';
 import { AdminDevSettingsModal } from './components/AdminDevSettingsModal';
 import { UserProfileModal } from './components/UserProfileModal';
+import { CommandPaletteModal } from './components/CommandPaletteModal';
+import { NewSystemAccessModal } from './components/NewSystemAccessModal';
+import {
+  CommandPaletteActionId,
+  isCommandPaletteShortcut,
+  isSystemAuthorizedForPalette
+} from './utils/commandPaletteUtils';
+import {
+  applyBulkDeleteIssues,
+  applyBulkSeverityChange,
+  applyBulkStatusChange
+} from './utils/bulkActionsUtils';
+import { grantNewSystemAccessToMembers } from './utils/newSystemAccessUtils';
 import { StagingBanner } from './components/StagingBanner';
 import { SystemSelectorHome } from './components/SystemSelectorHome';
 import { LoginScreen, AuthenticatedUser } from './components/LoginScreen';
@@ -295,6 +308,8 @@ export function App() {
     return true;
   });
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
+  const [newSystemAccessTarget, setNewSystemAccessTarget] = useState<string | null>(null);
   const [isStandalonePwa, setIsStandalonePwa] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     try {
@@ -882,6 +897,8 @@ export function App() {
     setIsAdminMcpOpen(false);
     setIsAdminDevSettingsOpen(false);
     setIsProfileModalOpen(false);
+    setIsCommandPaletteOpen(false);
+    setNewSystemAccessTarget(null);
     setJoinRequestsReturnTo(null);
     setArchiveReturnToTools(false);
     setAuthUser(null);
@@ -1060,8 +1077,10 @@ export function App() {
     } catch {}
   }, [touchRecentSystem]);
 
-  const handleAddSystem = (newSys: string) => {
+  const handleAddSystem = (rawNewSys: string) => {
     if (!isAdmin) return;
+    const newSys = rawNewSys.trim();
+    if (!newSys) return;
     if (systems.includes(newSys)) {
       handleSelectSystem(newSys);
       return;
@@ -1084,6 +1103,23 @@ export function App() {
       `הוספת מערכת חדשה: ${newSys}`,
       currentUserName
     );
+    setNewSystemAccessTarget(newSys);
+  };
+
+  const handleGrantNewSystemAccess = (selectedMemberIds: string[]) => {
+    if (!isAdmin || !newSystemAccessTarget) return;
+    const targetSys = newSystemAccessTarget;
+    const { updatedMembers, grantedCount } = grantNewSystemAccessToMembers(
+      teamMembers,
+      targetSys,
+      selectedMemberIds
+    );
+    if (grantedCount > 0) {
+      handleSaveTeamMembers(updatedMembers);
+      setLiveToast(`✅ הוענקה גישה למערכת "${targetSys}" עבור ${grantedCount} חברי צוות!`);
+      setTimeout(() => setLiveToast(null), 4000);
+    }
+    setNewSystemAccessTarget(null);
   };
 
   const handleRenameSystem = (oldName: string, newName: string) => {
@@ -1748,6 +1784,176 @@ export function App() {
     setIssueToDelete(null);
   };
 
+  // Atomic Bulk Actions for SmartTableView (single state + cloud push + single summary Toast)
+  const handleBulkStatusChange = (issueIds: string[], newStatus: StdStatus) => {
+    if (!issueIds.length) return;
+    const { nextIssues, changedCount, affectedSystems } = applyBulkStatusChange(
+      issues,
+      issueIds,
+      newStatus,
+      formattedUserDisplay
+    );
+    if (changedCount === 0) return;
+    affectedSystems.forEach((sys) => touchRecentSystem(sys));
+    setIssues(nextIssues);
+    syncService.pushStateToCloud(
+      { systems, archivedSystems, issues: nextIssues },
+      `שינוי סטטוס מרובה ל-"${newStatus}" (${changedCount} תקלות)`,
+      currentUserName
+    );
+    setLiveToast(`✅ עודכן סטטוס ל-"${newStatus}" עבור ${changedCount} תקלות`);
+    setTimeout(() => setLiveToast(null), 3500);
+  };
+
+  const handleBulkSeverityChange = (issueIds: string[], newSeverity: StdSeverity) => {
+    if (!canCreateOrEdit || !issueIds.length) return;
+    const { nextIssues, changedCount, affectedSystems } = applyBulkSeverityChange(
+      issues,
+      issueIds,
+      newSeverity,
+      formattedUserDisplay
+    );
+    if (changedCount === 0) return;
+    affectedSystems.forEach((sys) => touchRecentSystem(sys));
+    setIssues(nextIssues);
+    syncService.pushStateToCloud(
+      { systems, archivedSystems, issues: nextIssues },
+      `שינוי דחיפות מרובה ל-"${newSeverity}" (${changedCount} תקלות)`,
+      currentUserName
+    );
+    setLiveToast(`✅ עודכנה דחיפות ל-"${newSeverity}" עבור ${changedCount} תקלות`);
+    setTimeout(() => setLiveToast(null), 3500);
+  };
+
+  const handleBulkDeleteIssues = (issueIds: string[]) => {
+    if (!isAdmin || !issueIds.length) return;
+    const prevDeleted = syncService.getState().deletedIssueIds || [];
+    const { nextIssues, deletedIssues, nextDeletedIssueIds } = applyBulkDeleteIssues(
+      issues,
+      issueIds,
+      prevDeleted
+    );
+    if (deletedIssues.length === 0) return;
+    setIssues(nextIssues);
+    syncService.recordAuditEvent(
+      `מחיקה מרובה של ${deletedIssues.length} תסריטים`,
+      'issue',
+      activeSystem !== 'HOME' ? activeSystem : undefined
+    );
+    syncService.pushStateToCloud(
+      {
+        systems,
+        archivedSystems,
+        deletedIssueIds: nextDeletedIssueIds,
+        issues: nextIssues
+      },
+      `מחיקה מרובה של ${deletedIssues.length} תקלות`,
+      currentUserName
+    );
+    setLiveToast(`🗑️ נמחקו ${deletedIssues.length} תקלות נבחרות`);
+    setTimeout(() => setLiveToast(null), 3500);
+  };
+
+  // Global Ctrl+K / Cmd+K Command Palette Shortcut (works on BOTH English & Hebrew layouts via e.code === 'KeyK')
+  useEffect(() => {
+    if (!authUser) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isCommandPaletteShortcut(e)) {
+        e.preventDefault();
+        setIsCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [authUser]);
+
+  const handleCommandPaletteSelectIssue = useCallback(
+    (issue: StdIssue) => {
+      if (!issue?.system || !isSystemAuthorizedForPalette(issue.system, visibleSystems)) {
+        return;
+      }
+      handleSelectSystem(issue.system);
+      setHighlightedIssueId(issue.id);
+      setTimeout(() => setHighlightedIssueId(null), 4500);
+      setTimeout(() => {
+        const el = document.getElementById(`issue-item-${issue.id}`);
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 160);
+    },
+    [visibleSystems, handleSelectSystem]
+  );
+
+  const handleCommandPaletteAction = useCallback(
+    (actionId: CommandPaletteActionId) => {
+      switch (actionId) {
+        case 'home':
+          handleSelectSystem('HOME');
+          break;
+        case 'new-issue':
+          if (canCreateOrEdit) {
+            setEditingIssue(null);
+            setIsIssueModalOpen(true);
+          }
+          break;
+        case 'open-chat':
+          if (activeSystem && activeSystem !== 'HOME' && activeSystem !== 'ALL') {
+            handleOpenSystemChat(activeSystem);
+          }
+          break;
+        case 'mcp':
+          setIsMcpModalOpen(true);
+          break;
+        case 'notifications':
+          void handleInstallAndNotify();
+          break;
+        case 'toggle-theme':
+          toggleTheme();
+          break;
+        case 'profile':
+          setIsProfileModalOpen(true);
+          break;
+        case 'admin-tools':
+          if (isAdmin) {
+            setAdminToolsInitialView('main');
+            setIsAdminToolsOpen(true);
+          }
+          break;
+        case 'admin-team':
+          if (isAdmin) setIsTeamModalOpen(true);
+          break;
+        case 'admin-join-requests':
+          if (isAdmin) {
+            setJoinRequestsReturnTo(null);
+            setIsJoinRequestsModalOpen(true);
+          }
+          break;
+        case 'admin-report':
+          if (isAdmin) setIsAdminReportOpen(true);
+          break;
+        case 'admin-archive':
+          if (isAdmin) {
+            setArchiveReturnToTools(false);
+            setIsArchiveModalOpen(true);
+          }
+          break;
+        case 'admin-dev-vault':
+          if (isAdmin) {
+            setAdminToolsInitialView('dev');
+            setIsAdminToolsOpen(true);
+          }
+          break;
+      }
+    },
+    [
+      activeSystem,
+      canCreateOrEdit,
+      handleOpenSystemChat,
+      handleSelectSystem,
+      isAdmin,
+      toggleTheme
+    ]
+  );
+
   const handleExportCsv = () => {
     const headers = [
       'מערכת',
@@ -2290,6 +2496,7 @@ export function App() {
         isDesktopSidebarOpen={isDesktopSidebarOpen}
         isMobileSidebarOpen={isMobileSidebarOpen}
         onToggleMobileSidebar={() => setIsMobileSidebarOpen((prev) => !prev)}
+        onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
         onOpenProfileModal={() => setIsProfileModalOpen(true)}
       />
 
@@ -2350,6 +2557,7 @@ export function App() {
           onSelectSystem={handleSelectSystem}
           onAddSystem={handleAddSystem}
           onManageSystem={isAdmin ? (sys) => setSystemToManage(sys) : undefined}
+          onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
           onOpenMcpModal={() => setIsMcpModalOpen(true)}
           notificationsEnabled={notificationsEnabled}
           onInstallAndNotify={handleInstallAndNotify}
@@ -2727,6 +2935,9 @@ export function App() {
               setIsIssueModalOpen(true);
             }}
             onDeleteIssue={handleRequestDeleteIssue}
+            onBulkStatusChange={handleBulkStatusChange}
+            onBulkSeverityChange={canCreateOrEdit ? handleBulkSeverityChange : undefined}
+            onBulkDeleteIssues={isAdmin ? handleBulkDeleteIssues : undefined}
             onOpenLightbox={(images, index, title) =>
               setLightboxData({ images, index, title })
             }
@@ -2744,6 +2955,8 @@ export function App() {
           activeSystem === 'HOME' ||
           isChatDrawerOpen ||
           isMobileSidebarOpen ||
+          isCommandPaletteOpen ||
+          Boolean(newSystemAccessTarget) ||
           Boolean(lightboxData)
         }
       />
@@ -3335,6 +3548,39 @@ export function App() {
           onOpenLightbox={(images, index, title) =>
             setLightboxData({ images, index, title })
           }
+        />
+      )}
+
+      {/* Global Authorized Command Palette (Ctrl+K / Cmd+K — works on Hebrew & English keyboards) */}
+      {isCommandPaletteOpen && (
+        <CommandPaletteModal
+          systems={visibleSystems}
+          archivedSystems={archivedSystems}
+          issues={issues}
+          activeSystem={activeSystem}
+          isAdmin={isAdmin}
+          canCreateOrEdit={canCreateOrEdit}
+          userAllowedSystems={userAllowedSystems}
+          hasMcp={true}
+          theme={theme}
+          onSelectSystem={(sys) => {
+            if (isSystemAuthorizedForPalette(sys, visibleSystems)) {
+              handleSelectSystem(sys);
+            }
+          }}
+          onSelectIssue={handleCommandPaletteSelectIssue}
+          onExecuteAction={handleCommandPaletteAction}
+          onClose={() => setIsCommandPaletteOpen(false)}
+        />
+      )}
+
+      {/* Post-Creation Quick Team Access Grant Prompt & Modal (Admin Only) */}
+      {isAdmin && newSystemAccessTarget && (
+        <NewSystemAccessModal
+          systemName={newSystemAccessTarget}
+          teamMembers={teamMembers}
+          onGrantAccess={handleGrantNewSystemAccess}
+          onClose={() => setNewSystemAccessTarget(null)}
         />
       )}
 

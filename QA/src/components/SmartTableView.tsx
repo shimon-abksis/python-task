@@ -25,7 +25,9 @@ import {
   Clock,
   User,
   Minus,
-  Plus
+  Plus,
+  AlertTriangle,
+  CheckSquare
 } from 'lucide-react';
 import {
   SEVERITIES,
@@ -33,6 +35,7 @@ import {
   STATUSES,
   STATUS_CONFIG,
   StdIssue,
+  StdSeverity,
   StdStatus,
   TeamRole
 } from '../types/std';
@@ -44,6 +47,7 @@ import {
 } from '../utils/imageUtils';
 import { sanitizeImageUrl } from '../utils/securityUtils';
 import { envStorageKey } from '../utils/appEnv';
+import { pruneSelectionToVisible } from '../utils/bulkActionsUtils';
 
 interface SmartTableViewProps {
   issues: StdIssue[];
@@ -57,6 +61,9 @@ interface SmartTableViewProps {
   onAddComment: (issueId: string, text: string, screenshot?: string) => void;
   onEditIssue: (issue: StdIssue) => void;
   onDeleteIssue: (issueId: string) => void;
+  onBulkStatusChange?: (issueIds: string[], newStatus: StdStatus) => void;
+  onBulkSeverityChange?: (issueIds: string[], newSeverity: StdSeverity) => void;
+  onBulkDeleteIssues?: (issueIds: string[]) => void;
   onOpenLightbox: (images: string[], index: number, title: string) => void;
   onDiscussInChat?: (issue: StdIssue) => void;
 }
@@ -272,6 +279,9 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
   onAddComment,
   onEditIssue,
   onDeleteIssue,
+  onBulkStatusChange,
+  onBulkSeverityChange,
+  onBulkDeleteIssues,
   onOpenLightbox,
   onDiscussInChat
 }) => {
@@ -282,16 +292,78 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
   const [copiedDetailText, setCopiedDetailText] = useState<boolean>(false);
   const [quickComment, setQuickComment] = useState('');
   const [commentScreenshot, setCommentScreenshot] = useState<string | undefined>(undefined);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [isBulkDeleteConfirmOpen, setIsBulkDeleteConfirmOpen] = useState<boolean>(false);
   const [readCounts, setReadCounts] = useState<Record<string, number>>(() =>
     loadReadCommentCounts()
   );
   const [tableScale, setTableScale] = useState<TableScale>(() => loadTableScale());
   const commentFileRef = useRef<HTMLInputElement | null>(null);
+  const headerCheckboxRef = useRef<HTMLInputElement | null>(null);
   const tableWrapperRef = useRef<HTMLDivElement | null>(null);
   const tableContainerRef = useRef<HTMLDivElement | null>(null);
   const [containerWidth, setContainerWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerWidth : 1200
   );
+
+  const hasBulkActions = Boolean(
+    onBulkStatusChange || (canEdit && onBulkSeverityChange) || (canDelete && onBulkDeleteIssues)
+  );
+
+  // Auto-prune selection whenever filtered issues or active system changes
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      const next = pruneSelectionToVisible(prev, issues);
+      return next.length === prev.length ? prev : next;
+    });
+  }, [issues]);
+
+  useEffect(() => {
+    if (selectedIds.length === 0) {
+      setIsBulkDeleteConfirmOpen(false);
+    }
+  }, [selectedIds.length]);
+
+  useModalUx(isBulkDeleteConfirmOpen, () => setIsBulkDeleteConfirmOpen(false));
+
+  useEffect(() => {
+    if (!isBulkDeleteConfirmOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsBulkDeleteConfirmOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isBulkDeleteConfirmOpen]);
+
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const selectedIssuesList = useMemo(
+    () => issues.filter((i) => selectedIdSet.has(i.id)),
+    [issues, selectedIdSet]
+  );
+  const allVisibleSelected =
+    issues.length > 0 && selectedIds.length === issues.length;
+  const someVisibleSelected =
+    selectedIds.length > 0 && selectedIds.length < issues.length;
+
+  useEffect(() => {
+    if (headerCheckboxRef.current) {
+      headerCheckboxRef.current.indeterminate = someVisibleSelected;
+    }
+  }, [someVisibleSelected]);
+
+  const toggleSelectAll = () => {
+    if (allVisibleSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(issues.map((i) => i.id));
+    }
+  };
+
+  const toggleSelectRow = (issueId: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(issueId) ? prev.filter((id) => id !== issueId) : [...prev, issueId]
+    );
+  };
 
   const sc = TABLE_SCALE_STYLES[tableScale];
   const scaleIndex = TABLE_SCALES.indexOf(tableScale);
@@ -343,9 +415,9 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
     return () => window.removeEventListener('resize', updateWidth);
   }, []);
 
-  // Wide/open mode (>= 1010px): separate Screenshots, Urgency, Status & Updated-At columns
-  // Compact mode (< 1010px): merges Status+Urgency into one column & tucks Updated-At + Screenshots under Subject
-  const compactThreshold = showSystemColumn ? 1100 : 1010;
+  // Wide/open mode (>= 1046px): separate Screenshots, Urgency, Status & Updated-At columns
+  // Compact mode (< 1046px): merges Status+Urgency into one column & tucks Updated-At + Screenshots under Subject
+  const compactThreshold = (showSystemColumn ? 1100 : 1010) + (hasBulkActions ? 36 : 0);
   const isCompactWidth = containerWidth > 0 && containerWidth < compactThreshold;
 
   const viewingIssue = useMemo(
@@ -478,6 +550,7 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
 
   const hasActionsCol = canEdit || canDelete || Boolean(onDiscussInChat);
   const totalColumns =
+    (hasBulkActions ? 1 : 0) + // עמודת Checkbox לבחירה מרובה
     (showSystemColumn ? 1 : 0) +
     1 + // מזהה
     1 + // נושא תקלה (כותרת בלבד)
@@ -647,6 +720,20 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
             <tr
               className={`bg-slate-50/95 dark:bg-[#172033]/90 text-slate-600 dark:text-slate-300 ${sc.thText} font-extrabold border-b border-slate-200/90 dark:border-slate-800`}
             >
+              {hasBulkActions && (
+                <th className="py-2.5 pr-3 pl-1 w-9 text-center whitespace-nowrap">
+                  <input
+                    ref={headerCheckboxRef}
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    onChange={toggleSelectAll}
+                    aria-label={allVisibleSelected ? 'בטל בחירת כל התקלות' : 'בחר את כל התקלות'}
+                    title={allVisibleSelected ? 'בטל בחירת הכול' : 'בחר הכול'}
+                    className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 accent-blue-600 cursor-pointer align-middle"
+                  />
+                </th>
+              )}
+
               {showSystemColumn && (
                 <th className={`${sc.thPad} whitespace-nowrap`}>מערכת</th>
               )}
@@ -815,6 +902,7 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
                 .filter((item): item is { raw: string; safe: string; idx: number } => Boolean(item.safe));
 
               const hasDescription = Boolean(issue.description && issue.description.trim().length > 0);
+              const isRowSelected = selectedIdSet.has(issue.id);
 
               return (
                 <React.Fragment key={issue.id}>
@@ -823,9 +911,23 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
                     className={`hover:bg-slate-50/90 dark:hover:bg-[#172033]/65 transition-colors ${
                       isHighlighted
                         ? 'bg-blue-50/80 dark:bg-blue-950/40 ring-2 ring-inset ring-blue-500'
+                        : isRowSelected
+                        ? 'bg-blue-50/60 dark:bg-blue-500/10'
                         : ''
                     }`}
                   >
+                    {hasBulkActions && (
+                      <td className="py-2.5 pr-3 pl-1 w-9 align-middle text-center whitespace-nowrap">
+                        <input
+                          type="checkbox"
+                          checked={isRowSelected}
+                          onChange={() => toggleSelectRow(issue.id)}
+                          aria-label={`בחר תקלה #${issue.testCaseId}`}
+                          className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 accent-blue-600 cursor-pointer align-middle"
+                        />
+                      </td>
+                    )}
+
                     {showSystemColumn && (
                       <td className={`${sc.tdPad} align-middle whitespace-nowrap`}>
                         <span
@@ -1584,6 +1686,186 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
           </div>
         );
       })()}
+      {/* Floating Bulk Actions Pill Bar (visible whenever 1+ rows are selected) */}
+      {hasBulkActions && selectedIds.length > 0 && (
+        <div
+          className="fixed bottom-20 md:bottom-5 left-1/2 -translate-x-1/2 z-30 w-[min(94vw,680px)] px-3 sm:px-4 py-2.5 rounded-2xl sm:rounded-full bg-slate-900/95 dark:bg-slate-900/95 text-white border border-slate-700/80 shadow-[0_18px_42px_rgba(15,23,42,0.38)] backdrop-blur-xl flex flex-wrap items-center justify-between gap-2 animate-in fade-in"
+          dir="rtl"
+          role="region"
+          aria-label="סרגל פעולות מרובות"
+        >
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-600 text-white text-xs font-extrabold tabular-nums">
+              <CheckSquare className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>נבחרו {selectedIds.length} תקלות</span>
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            {/* Bulk Status Change (all roles who can update status) */}
+            {onBulkStatusChange && (
+              <select
+                value=""
+                onChange={(e) => {
+                  const val = e.target.value as StdStatus;
+                  if (!val) return;
+                  onBulkStatusChange(selectedIds, val);
+                  setSelectedIds([]);
+                }}
+                aria-label="שנה סטטוס לכל התקלות הנבחרות"
+                className="h-8 px-2.5 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600/80 text-xs font-bold cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-400"
+              >
+                <option value="" disabled>
+                  שינוי סטטוס…
+                </option>
+                {STATUSES.map((st) => (
+                  <option key={st} value={st} className="bg-slate-900 text-white">
+                    {st}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {/* Bulk Urgency Change (QA & Admin only: canEdit) */}
+            {canEdit && onBulkSeverityChange && (
+              <select
+                value=""
+                onChange={(e) => {
+                  const val = e.target.value as StdSeverity;
+                  if (!val) return;
+                  onBulkSeverityChange(selectedIds, val);
+                  setSelectedIds([]);
+                }}
+                aria-label="שנה דחיפות לכל התקלות הנבחרות"
+                className="h-8 px-2.5 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600/80 text-xs font-bold cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-400"
+              >
+                <option value="" disabled>
+                  שינוי דחיפות…
+                </option>
+                {SEVERITIES.map((sv) => (
+                  <option key={sv} value={sv} className="bg-slate-900 text-white">
+                    {sv}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {/* Bulk Delete (Admin ONLY: canDelete + explicit confirmation modal) */}
+            {canDelete && onBulkDeleteIssues && (
+              <button
+                type="button"
+                onClick={() => setIsBulkDeleteConfirmOpen(true)}
+                className="inline-flex items-center gap-1 h-8 px-3 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold transition-colors cursor-pointer shrink-0"
+              >
+                <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>מחק ({selectedIds.length})</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className="inline-flex items-center gap-1 h-8 px-2.5 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 text-xs font-bold transition-colors cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>בטל בחירה</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Delete Confirmation Modal (Admin Only) */}
+      {isBulkDeleteConfirmOpen && canDelete && onBulkDeleteIssues && selectedIds.length > 0 && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 dark:bg-slate-950/80 backdrop-blur-xs modal-backdrop-safe overflow-hidden overscroll-none"
+          dir="rtl"
+          role="dialog"
+          aria-modal="true"
+          aria-label="אישור מחיקת תקלות נבחרות"
+          onClick={() => setIsBulkDeleteConfirmOpen(false)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-md overflow-hidden modal-card-safe flex flex-col animate-in fade-in zoom-in-95 duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 px-5 py-4 bg-rose-50 dark:bg-rose-950/50 border-b border-rose-200/80 dark:border-rose-900/70 shrink-0">
+              <div className="flex items-center gap-2.5">
+                <span className="w-9 h-9 rounded-xl bg-rose-100 dark:bg-rose-900/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" aria-hidden="true" />
+                </span>
+                <div>
+                  <h3 className="text-sm sm:text-base font-black text-rose-950 dark:text-rose-100">
+                    אישור מחיקה מרובה
+                  </h3>
+                  <p className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                    פעולה זו בלתי הפיכה (מנהל בלבד)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsBulkDeleteConfirmOpen(false)}
+                className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-900/50 cursor-pointer"
+                aria-label="סגור"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 min-h-0 overflow-y-auto modal-scroll-area">
+              <p className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 leading-relaxed">
+                האם למחוק לצמיתות{' '}
+                <span className="text-rose-600 dark:text-rose-400 font-black tabular-nums">
+                  {selectedIds.length}
+                </span>{' '}
+                תקלות נבחרות?
+              </p>
+
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200/80 dark:border-slate-800 p-2.5 space-y-1.5 max-h-40 overflow-y-auto modal-scroll-area">
+                {selectedIssuesList.slice(0, 6).map((iss) => (
+                  <div
+                    key={iss.id}
+                    className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300"
+                  >
+                    <span className="font-mono font-extrabold text-blue-700 dark:text-sky-400 shrink-0 tabular-nums">
+                      #{iss.testCaseId}
+                    </span>
+                    <span className="truncate rtl-safe">{iss.subject}</span>
+                  </div>
+                ))}
+                {selectedIssuesList.length > 6 && (
+                  <div className="text-[11px] font-bold text-slate-400 pt-1">
+                    ועוד {selectedIssuesList.length - 6} תקלות נוספות…
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsBulkDeleteConfirmOpen(false)}
+                className="px-4 py-2 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer transition-colors"
+              >
+                ביטול
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const idsToDelete = [...selectedIds];
+                  setIsBulkDeleteConfirmOpen(false);
+                  setSelectedIds([]);
+                  onBulkDeleteIssues(idsToDelete);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer transition-colors"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>מחק {selectedIds.length} תקלות</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
