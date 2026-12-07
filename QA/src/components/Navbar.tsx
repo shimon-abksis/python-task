@@ -6,8 +6,7 @@ import {
   Flame,
   Home,
   Layers,
-  Menu,
-  PanelRightOpen
+  Menu
 } from 'lucide-react';
 import { StdIssue } from '../types/std';
 import { useMobileBackHandler } from '../utils/modalViewportAndBack';
@@ -23,7 +22,6 @@ export interface NavbarProps {
   pendingJoinRequestsCount?: number;
   isDesktopSidebarOpen: boolean;
   isMobileSidebarOpen: boolean;
-  onToggleDesktopSidebar: () => void;
   onToggleMobileSidebar: () => void;
   onOpenProfileModal: () => void;
 }
@@ -84,7 +82,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   pendingJoinRequestsCount = 0,
   isDesktopSidebarOpen,
   isMobileSidebarOpen,
-  onToggleDesktopSidebar,
   onToggleMobileSidebar,
   onOpenProfileModal
 }) => {
@@ -156,7 +153,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       <div className="h-full max-w-[1600px] mx-auto px-2.5 sm:px-4 flex items-center justify-between gap-2 min-w-0 sm:grid sm:grid-cols-[1fr_auto_1fr]">
         {/* RIGHT (RTL Start): Sidebar Toggle + Logo (and "צב מן" on Home & sm+) */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0 sm:justify-self-start">
-          {/* Mobile Drawer Toggle (< lg) */}
+          {/* Mobile Drawer Toggle (< lg only — Desktop uses the Floating Sidebar circular toggle) */}
           <button
             type="button"
             onClick={onToggleMobileSidebar}
@@ -173,26 +170,6 @@ export const Navbar: React.FC<NavbarProps> = ({
               />
             )}
           </button>
-
-          {/* Desktop Sidebar Open Toggle (lg+) — hidden while desktop sidebar is open so only the inner X closes it */}
-          {!isDesktopSidebarOpen && (
-            <button
-              type="button"
-              onClick={onToggleDesktopSidebar}
-              aria-label="פתח חלון צד"
-              aria-expanded={false}
-              className="hidden lg:flex relative items-center justify-center w-9 h-9 rounded-xl text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-              title="פתח חלון צד"
-            >
-              <PanelRightOpen className="w-4 h-4" aria-hidden="true" />
-              {hasAdminAlert && (
-                <span
-                  className="absolute top-1.5 left-1.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-[#0b1120]"
-                  aria-hidden="true"
-                />
-              )}
-            </button>
-          )}
 
           {/* Brand Button: Logo + "צב מן" (text hidden on < sm only while inside a system to guarantee zero overlap) */}
           <button

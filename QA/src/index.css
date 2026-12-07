@@ -75,6 +75,52 @@ html.dark .tzv-glass-card {
     0 1px 0 rgba(255, 255, 255, 0.07) inset;
 }
 
+/* Premium Floating Sidebar surface (Light soft ice-white gradient / Dark sleek midnight gradient) */
+.tzv-floating-sidebar {
+  background: linear-gradient(
+    170deg,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(244, 248, 255, 0.94) 55%,
+    rgba(234, 242, 255, 0.93) 100%
+  );
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow:
+    0 18px 44px -12px rgba(15, 35, 75, 0.12),
+    0 4px 14px -4px rgba(15, 35, 75, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+html.dark .tzv-floating-sidebar {
+  background: linear-gradient(
+    170deg,
+    rgba(19, 28, 46, 0.95) 0%,
+    rgba(13, 20, 36, 0.96) 58%,
+    rgba(10, 15, 29, 0.97) 100%
+  );
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow:
+    0 22px 50px -12px rgba(0, 0, 0, 0.58),
+    0 6px 18px -4px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Vibrant Blue-Indigo active nav pill for Premium Floating Sidebar */
+.tzv-nav-active {
+  background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
+  box-shadow:
+    0 8px 18px -6px rgba(37, 99, 235, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+html.dark .tzv-nav-active {
+  background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
+  box-shadow:
+    0 10px 22px -6px rgba(37, 99, 235, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
 @keyframes tzvSlideInRight {
   from {
     opacity: 0.75;
@@ -106,6 +152,15 @@ html.dark .tzv-glass-card {
 .modal-scroll-area {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 /* Safe-area helpers for iPhone notch / Dynamic Island / Home Indicator & Android gesture bar */

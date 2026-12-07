@@ -318,10 +318,10 @@ export function App() {
     });
   }, []);
 
-  const handleCloseDesktopSidebar = useCallback(() => {
-    setIsDesktopSidebarOpen(false);
+  const handleExpandDesktopSidebar = useCallback(() => {
+    setIsDesktopSidebarOpen(true);
     try {
-      localStorage.setItem(SIDEBAR_OPEN_STORAGE_KEY, '0');
+      localStorage.setItem(SIDEBAR_OPEN_STORAGE_KEY, '1');
     } catch {
       // ignore
     }
@@ -2289,7 +2289,6 @@ export function App() {
         pendingJoinRequestsCount={isAdmin ? pendingJoinRequestsCount : 0}
         isDesktopSidebarOpen={isDesktopSidebarOpen}
         isMobileSidebarOpen={isMobileSidebarOpen}
-        onToggleDesktopSidebar={handleToggleDesktopSidebar}
         onToggleMobileSidebar={() => setIsMobileSidebarOpen((prev) => !prev)}
         onOpenProfileModal={() => setIsProfileModalOpen(true)}
       />
@@ -2339,7 +2338,8 @@ export function App() {
       <div className="flex flex-1 min-w-0 items-start">
         <AppSidebar
           isDesktopOpen={isDesktopSidebarOpen}
-          onCloseDesktop={handleCloseDesktopSidebar}
+          onToggleDesktop={handleToggleDesktopSidebar}
+          onExpandDesktop={handleExpandDesktopSidebar}
           isMobileOpen={isMobileSidebarOpen}
           onCloseMobile={() => setIsMobileSidebarOpen(false)}
           systems={visibleSystems}
