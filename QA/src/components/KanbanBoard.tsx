@@ -21,7 +21,8 @@ import {
   CheckCircle2,
   AlertCircle,
   HelpCircle,
-  Hourglass
+  Hourglass,
+  Lock
 } from 'lucide-react';
 
 interface KanbanBoardProps {
@@ -90,6 +91,16 @@ const COLUMN_THEMES: Record<
     dropAreaBorder: 'border-emerald-300 dark:border-emerald-700',
     dropActiveBg: 'bg-emerald-50/60 dark:bg-emerald-950/30',
     columnIcon: <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+  },
+  'חסום לבדיקה': {
+    headerBg: 'bg-violet-50 dark:bg-violet-950/40',
+    headerText: 'text-violet-700 dark:text-violet-300',
+    headerBorder: 'border-violet-200 dark:border-violet-800/60',
+    badgeBg: 'bg-violet-100 dark:bg-violet-900/60',
+    badgeText: 'text-violet-800 dark:text-violet-200',
+    dropAreaBorder: 'border-violet-300 dark:border-violet-700',
+    dropActiveBg: 'bg-violet-50/60 dark:bg-violet-950/30',
+    columnIcon: <Lock className="w-4 h-4 text-violet-600 dark:text-violet-400" />
   }
 };
 

@@ -18,7 +18,7 @@ const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const TOKEN_PREFIX = 'tzv_mcp_v1.';
 const VALID_PLATFORMS = ['מחשב', 'IOS', 'אנדרואיד'];
 const VALID_SEVERITIES = ['קריטית', 'גבוהה', 'בינונית', 'נמוכה'];
-const VALID_STATUSES = ['פתוח', 'בטיפול', 'ניתן לבדוק שוב', 'נבדק תקין'];
+const VALID_STATUSES = ['פתוח', 'בטיפול', 'ניתן לבדוק שוב', 'נבדק תקין', 'חסום לבדיקה'];
 const MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024;
 const ALLOWED_EXT_MIME = {
   '.png': 'image/png',
@@ -543,7 +543,7 @@ const TOOLS = [
         status: {
           type: 'string',
           enum: VALID_STATUSES,
-          description: 'סינון לפי סטטוס תקלה (אופציונלי).'
+          description: 'סינון לפי סטטוס תקלה (אופציונלי). "חסום לבדיקה" = תסריט שאי אפשר לבדוק כרגע (תלות בבאג אחר / חוסר משתמש או סביבה) — לא נספר כתקלה פתוחה של מפתח.'
         },
         platform: {
           type: 'string',
@@ -599,7 +599,7 @@ const TOOLS = [
         status: {
           type: 'string',
           enum: VALID_STATUSES,
-          description: 'סטטוס התחלתי (ברירת מחדל: "פתוח").'
+          description: 'סטטוס התחלתי (ברירת מחדל: "פתוח"). השתמש ב"חסום לבדיקה" לתסריט שאי אפשר לבדוק כרגע בגלל תלות בבאג אחר או חוסר במשתמש/סביבה.'
         },
         initialComment: {
           type: 'string',
@@ -637,7 +637,7 @@ const TOOLS = [
         status: {
           type: 'string',
           enum: VALID_STATUSES,
-          description: 'סטטוס חדש לעדכון (אופציונלי).'
+          description: 'סטטוס חדש לעדכון (אופציונלי). "חסום לבדיקה" = לא ניתן לבדוק כרגע (תלות בבאג אחר או חוסר במשתמש/סביבה).'
         },
         comment: {
           type: 'string',
@@ -674,14 +674,17 @@ async function handleToolCall(name, args = {}) {
     const summaries = await Promise.all(
       permittedSystems.map(async (sys) => {
         const { issues } = await client.fetchSystemIssues(sys);
-        const openCount = issues.filter((i) => i.status !== 'נבדק תקין').length;
+        const isOpenForDev = (i) => i.status !== 'נבדק תקין' && i.status !== 'חסום לבדיקה';
+        const openCount = issues.filter(isOpenForDev).length;
+        const blockedCount = issues.filter((i) => i.status === 'חסום לבדיקה').length;
         const criticalCount = issues.filter(
-          (i) => i.severity === 'קריטית' && i.status !== 'נבדק תקין'
+          (i) => i.severity === 'קריטית' && isOpenForDev(i)
         ).length;
         return {
           system: sys,
           totalIssues: issues.length,
           openIssues: openCount,
+          blockedIssues: blockedCount,
           criticalOpenIssues: criticalCount
         };
       })

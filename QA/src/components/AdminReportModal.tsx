@@ -60,6 +60,7 @@ export const AdminReportModal: React.FC<AdminReportModalProps> = ({
     const inProgress = scopedIssues.filter((i) => i.status === 'בטיפול').length;
     const readyToRetest = scopedIssues.filter((i) => i.status === 'ניתן לבדוק שוב').length;
     const passed = scopedIssues.filter((i) => i.status === 'נבדק תקין').length;
+    const blocked = scopedIssues.filter((i) => i.status === 'חסום לבדיקה').length;
 
     const pct = (val: number) => (total > 0 ? Math.round((val / total) * 100) : 0);
 
@@ -69,6 +70,8 @@ export const AdminReportModal: React.FC<AdminReportModalProps> = ({
       inProgress,
       readyToRetest,
       passed,
+      blocked,
+      blockedPct: pct(blocked),
       openPct: pct(open),
       inProgressPct: pct(inProgress),
       readyToRetestPct: pct(readyToRetest),
@@ -87,6 +90,7 @@ export const AdminReportModal: React.FC<AdminReportModalProps> = ({
       const inProgress = sysIssues.filter((i) => i.status === 'בטיפול').length;
       const readyToRetest = sysIssues.filter((i) => i.status === 'ניתן לבדוק שוב').length;
       const passed = sysIssues.filter((i) => i.status === 'נבדק תקין').length;
+      const blocked = sysIssues.filter((i) => i.status === 'חסום לבדיקה').length;
       const pct = (val: number) => (total > 0 ? Math.round((val / total) * 100) : 0);
 
       return {
@@ -96,6 +100,8 @@ export const AdminReportModal: React.FC<AdminReportModalProps> = ({
         inProgress,
         readyToRetest,
         passed,
+        blocked,
+        blockedPct: pct(blocked),
         openPct: pct(open),
         inProgressPct: pct(inProgress),
         readyToRetestPct: pct(readyToRetest),
@@ -186,7 +192,8 @@ export const AdminReportModal: React.FC<AdminReportModalProps> = ({
       { label: 'נבדק תקין', count: stats.passed, color: '#10b981' }, // emerald-500
       { label: 'ניתן לבדוק שוב', count: stats.readyToRetest, color: '#3b82f6' }, // blue-500
       { label: 'בטיפול', count: stats.inProgress, color: '#f59e0b' }, // amber-500
-      { label: 'פתוח', count: stats.open, color: '#ef4444' } // red-500
+      { label: 'פתוח', count: stats.open, color: '#ef4444' }, // red-500
+      { label: 'חסום לבדיקה', count: stats.blocked, color: '#8b5cf6' } // violet-500
     ];
 
     let accumulatedFraction = 0;
@@ -220,6 +227,7 @@ export const AdminReportModal: React.FC<AdminReportModalProps> = ({
       `🔵 ניתן לבדוק שוב: ${stats.readyToRetest} (${stats.readyToRetestPct}%)`,
       `🟡 בטיפול פיתוח: ${stats.inProgress} (${stats.inProgressPct}%)`,
       `🔴 תקלות פתוחות: ${stats.open} (${stats.openPct}%)`,
+      `🟣 חסום לבדיקה: ${stats.blocked} (${stats.blockedPct}%)`,
       `────────────────────`
     ];
 
@@ -227,7 +235,7 @@ export const AdminReportModal: React.FC<AdminReportModalProps> = ({
       lines.push('פילוח לפי מערכות:');
       perSystemStats.forEach((s) => {
         lines.push(
-          `• ${s.system}: סה"כ ${s.total} | תקין: ${s.passed} (${s.passedPct}%) | לבדיקה חוזרת: ${s.readyToRetest} | בטיפול: ${s.inProgress} | פתוח: ${s.open}`
+          `• ${s.system}: סה"כ ${s.total} | תקין: ${s.passed} (${s.passedPct}%) | לבדיקה חוזרת: ${s.readyToRetest} | בטיפול: ${s.inProgress} | חסום לבדיקה: ${s.blocked} | פתוח: ${s.open}`
         );
       });
     }
@@ -527,6 +535,16 @@ export const AdminReportModal: React.FC<AdminReportModalProps> = ({
                       {stats.readyToRetest} ({stats.readyToRetestPct}%)
                     </span>
                   </div>
+
+                  <div className="flex items-center justify-between gap-2 p-2 rounded-xl bg-violet-50/60 dark:bg-violet-950/30 border border-violet-100 dark:border-violet-900/50">
+                    <div className="flex items-center gap-2 font-bold text-slate-800 dark:text-slate-200">
+                      <span className="w-3 h-3 rounded-full bg-violet-500 shrink-0" />
+                      <span>חסום לבדיקה</span>
+                    </div>
+                    <span className="font-extrabold font-mono text-slate-900 dark:text-white" dir="ltr">
+                      {stats.blocked} ({stats.blockedPct}%)
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -684,6 +702,13 @@ export const AdminReportModal: React.FC<AdminReportModalProps> = ({
                             title={`פתוח: ${sysStat.open}`}
                           />
                         )}
+                        {sysStat.blocked > 0 && (
+                          <div
+                            style={{ width: `${sysStat.blockedPct}%` }}
+                            className="bg-violet-500 h-full"
+                            title={`חסום לבדיקה: ${sysStat.blocked}`}
+                          />
+                        )}
                       </div>
 
                       <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400 mt-1.5 font-medium">
@@ -691,6 +716,7 @@ export const AdminReportModal: React.FC<AdminReportModalProps> = ({
                         <span>🔵 לבדיקה: {sysStat.readyToRetest}</span>
                         <span>🟡 בטיפול: {sysStat.inProgress}</span>
                         <span>🔴 פתוח: {sysStat.open}</span>
+                        {sysStat.blocked > 0 && <span>🟣 חסום: {sysStat.blocked}</span>}
                       </div>
                     </div>
                   );
@@ -749,6 +775,8 @@ export const AdminReportModal: React.FC<AdminReportModalProps> = ({
                             ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
                             : iss.status === 'ניתן לבדוק שוב'
                             ? 'bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300 border-blue-200 dark:border-blue-800'
+                            : iss.status === 'חסום לבדיקה'
+                            ? 'bg-violet-100 dark:bg-violet-950/60 text-violet-800 dark:text-violet-300 border-violet-200 dark:border-violet-800'
                             : iss.status === 'בטיפול'
                             ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'
                             : 'bg-red-100 dark:bg-red-950/60 text-red-800 dark:text-red-300 border-red-200 dark:border-red-800';

@@ -62,7 +62,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       'פתוח': 0,
       'בטיפול': 0,
       'ניתן לבדוק שוב': 0,
-      'נבדק תקין': 0
+      'נבדק תקין': 0,
+      'חסום לבדיקה': 0
     };
     const openedBySystem: Record<string, number> = {};
     let commentsWrittenCount = 0;
@@ -71,7 +72,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       'פתוח': 0,
       'בטיפול': 0,
       'ניתן לבדוק שוב': 0,
-      'נבדק תקין': 0
+      'נבדק תקין': 0,
+      'חסום לבדיקה': 0
     };
 
     const recentActivityMap = new Map<
@@ -84,7 +86,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       if (st in openInMySystemsByStatus) {
         openInMySystemsByStatus[st]++;
       }
-      if (st !== 'נבדק תקין') {
+      if (st !== 'נבדק תקין' && st !== 'חסום לבדיקה') {
         openInMySystemsCount++;
       }
 

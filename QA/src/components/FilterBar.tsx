@@ -149,7 +149,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
 
       {/* Interactive Status Summary Cards Strip (Hidden by default, opens identically on click) */}
       {showStatusSummary && (
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 sm:gap-2.5 animate-in fade-in slide-in-from-top-1 duration-150">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5 animate-in fade-in slide-in-from-top-1 duration-150">
           <button
             type="button"
             onClick={() => onStatusFilterChange('ALL')}

@@ -1365,7 +1365,7 @@ export function App() {
         }
         if (quickPreset === 'CRITICAL') {
           const isCritical = issue.severity === 'קריטית';
-          const isUnresolved = issue.status !== 'נבדק תקין';
+          const isUnresolved = issue.status !== 'נבדק תקין' && issue.status !== 'חסום לבדיקה';
           if (!isCritical || !isUnresolved) return false;
         }
 
@@ -1408,7 +1408,10 @@ export function App() {
 
   const criticalIssuesCount = useMemo(() => {
     return systemIssues.filter(
-      (issue) => issue.severity === 'קריטית' && issue.status !== 'נבדק תקין'
+      (issue) =>
+        issue.severity === 'קריטית' &&
+        issue.status !== 'נבדק תקין' &&
+        issue.status !== 'חסום לבדיקה'
     ).length;
   }, [systemIssues]);
 
@@ -1877,7 +1880,7 @@ export function App() {
             >
               <div>
                 <div className="text-xs font-bold text-slate-900 dark:text-slate-100">התראה על שינוי סטטוס</div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">עדכון כשסטטוס משתנה (למשל: ניתן לבדוק שוב / נבדק תקין)</div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">עדכון כשסטטוס משתנה (למשל: ניתן לבדוק שוב / נבדק תקין / חסום לבדיקה)</div>
               </div>
               <input
                 type="checkbox"
@@ -2565,7 +2568,10 @@ export function App() {
                         const isCurrent = activeSystem === sys;
                         const count = issues.filter((i) => i.system === sys).length;
                         const criticalCount = issues.filter(
-                          (i) => i.system === sys && i.severity === 'קריטית' && i.status !== 'נבדק תקין'
+                          (i) =>
+                            i.system === sys &&
+                            i.severity === 'קריטית' &&
+                            i.status !== 'נבדק תקין' && i.status !== 'חסום לבדיקה'
                         ).length;
 
                         return (
@@ -2903,7 +2909,8 @@ export function App() {
             issues.filter(
               (i) =>
                 i.system === (systemToManage || systemToRemove) &&
-                i.status !== 'נבדק תקין'
+                i.status !== 'נבדק תקין' &&
+                i.status !== 'חסום לבדיקה'
             ).length
           }
           canDeleteOrArchive={systems.length > 1}
