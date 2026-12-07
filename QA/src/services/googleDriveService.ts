@@ -1,6 +1,16 @@
-import { sanitizeImageUrl } from '../utils/securityUtils';
-import { GoogleDriveQuotaInfo } from '../types/std';
-import { IS_STAGING, envStorageKey } from '../utils/appEnv';
+import { sanitizeMediaUrl } from '../utils/securityUtils.ts';
+import {
+  buildDriveGifUrl,
+  buildDriveThumbnailUrl,
+  buildDriveVideoPreviewUrl,
+  extractGoogleDriveFileId,
+  isDataUrlGif,
+  isDataUrlVideo,
+  isInlineDataUrlMedia,
+  normalizeVideoDataUrl
+} from '../utils/mediaUtils.ts';
+import type { GoogleDriveQuotaInfo } from '../types/std';
+import { IS_STAGING, envStorageKey } from '../utils/appEnv.ts';
 
 const GDRIVE_URL_STORAGE_KEY = envStorageKey('std_qa_gdrive_webapp_url');
 const GDRIVE_SECRET_STORAGE_KEY = envStorageKey('std_qa_gdrive_api_secret');
@@ -37,7 +47,18 @@ export interface GoogleDriveUploadResult {
   ok: boolean;
   fileId?: string;
   imageUrl?: string;
+  mediaUrl?: string;
+  thumbnailUrl?: string;
   webViewLink?: string;
+  error?: string;
+}
+
+export interface GoogleDriveMediaUploadOutcome {
+  ok: boolean;
+  url: string;
+  usedDrive: boolean;
+  fileId?: string;
+  thumbnailUrl?: string;
   error?: string;
 }
 
@@ -315,31 +336,49 @@ function doPost(e) {
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
-    // 2. העלאת צילום מסך ושמירתו בתיקיית המערכת ב-Google Drive
+    // 2. העלאת צילום מסך, GIF או סרטון קצר ושמירתו בתיקיית המערכת ב-Google Drive
     if (body.action === "UPLOAD_IMAGE") {
       recordAndGetDriveQuota(true);
       var dataUrl = String(body.dataUrl || "");
       var parts = dataUrl.split(",");
       var base64Data = parts.length > 1 ? parts[1] : parts[0];
-      var mimeMatch = dataUrl.match(/^data:([^;]+);base64,/);
-      var mimeType = mimeMatch ? mimeMatch[1] : "image/webp";
-      var ext = mimeType.indexOf("png") !== -1 ? "png" : mimeType.indexOf("jpeg") !== -1 || mimeType.indexOf("jpg") !== -1 ? "jpg" : "webp";
+      var mimeMatch = dataUrl.match(/^data:([^;,]+)(?:;[^,]*)?;base64,/i);
+      var mimeType = mimeMatch ? String(mimeMatch[1]).toLowerCase() : "image/webp";
+      var ext =
+        mimeType === "video/mp4" ? "mp4" :
+        mimeType === "video/webm" ? "webm" :
+        mimeType === "video/quicktime" ? "mov" :
+        mimeType === "image/gif" ? "gif" :
+        mimeType.indexOf("png") !== -1 ? "png" :
+        mimeType.indexOf("jpeg") !== -1 || mimeType.indexOf("jpg") !== -1 ? "jpg" :
+        "webp";
 
+      var isVideoUpload = mimeType.indexOf("video/") === 0;
+      var isGifUpload = mimeType === "image/gif";
+      var defaultPrefix = isVideoUpload ? "סרטון_" : isGifUpload ? "אנימציה_" : "צילום_מסך_";
       var targetFolder = getOrCreateSystemFolder(mainFolder, body.system || "כללי");
-      var fileName = (body.fileName || ("צילום_מסך_" + new Date().getTime())) + "." + ext;
+      var fileName = (body.fileName || (defaultPrefix + new Date().getTime())) + "." + ext;
 
       var decoded = Utilities.base64Decode(base64Data);
       var blob = Utilities.newBlob(decoded, mimeType, fileName);
       var file = targetFolder.createFile(blob);
 
-      // מתן הרשאת צפייה בקישור כדי שכל המכשירים והטלפונים יראו את התמונה מיד בטבלה
+      // מתן הרשאת צפייה בקישור כדי שכל המכשירים והטלפונים יראו את התמונה/הסרטון מיד
       file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
       var fileId = file.getId();
+      var thumbnailUrl = "https://drive.google.com/thumbnail?id=" + fileId + "&sz=" + (isVideoUpload ? "w800" : "w1600");
+      var mediaUrl = isVideoUpload
+        ? "https://drive.google.com/file/d/" + fileId + "/preview"
+        : isGifUpload
+        ? "https://lh3.googleusercontent.com/d/" + fileId + "#gif"
+        : thumbnailUrl;
 
       return ContentService.createTextOutput(JSON.stringify({
         ok: true,
         fileId: fileId,
-        imageUrl: "https://drive.google.com/thumbnail?id=" + fileId + "&sz=w1600",
+        imageUrl: mediaUrl,
+        mediaUrl: mediaUrl,
+        thumbnailUrl: thumbnailUrl,
         webViewLink: file.getUrl()
       })).setMimeType(ContentService.MimeType.JSON);
     }
@@ -471,6 +510,10 @@ export function isDataUrlImage(str: string): boolean {
   return typeof str === 'string' && str.startsWith('data:image/');
 }
 
+export function isDataUrlMedia(str: string): boolean {
+  return isInlineDataUrlMedia(str);
+}
+
 /**
  * בודק חיבור מול ה-Web App של Google Drive ומחזיר את שם התיקייה והקישור אליה
  */
@@ -557,23 +600,76 @@ export async function fetchGoogleDriveQuota(): Promise<{
 }
 
 /**
- * מעלה צילום מסך בודד (Base64) ל-Google Drive ומחזיר קישור קל ומהיר לתמונה
+ * ממיר תגובת Apps Script (גם גרסה ותיקה וגם חדשה) לקישור מדיה קנוני ומאובטח:
+ * - וידאו → https://drive.google.com/file/d/<fileId>/preview (+ thumbnail אוטומטי)
+ * - GIF מונפש → https://lh3.googleusercontent.com/d/<fileId>#gif (לשמירת האנימציה!)
+ * - תמונה רגילה → https://drive.google.com/thumbnail?id=<fileId>&sz=w1600
  */
-export async function uploadImageToGoogleDrive(
-  dataUrl: string,
-  meta?: { system?: string; testCaseId?: string; label?: string }
-): Promise<string> {
-  const scriptUrl = getSavedGoogleDriveUrl();
-  if (!scriptUrl || !isDataUrlImage(dataUrl)) {
-    return dataUrl;
+export function resolveUploadedDriveMediaUrl(
+  json: GoogleDriveUploadResult,
+  inputKind: 'image' | 'gif' | 'video'
+): { safeUrl: string | null; fileId?: string; thumbnailUrl?: string } {
+  const fileId =
+    (typeof json.fileId === 'string' && json.fileId.trim()) ||
+    extractGoogleDriveFileId(json.mediaUrl || '') ||
+    extractGoogleDriveFileId(json.imageUrl || '') ||
+    extractGoogleDriveFileId(json.webViewLink || '') ||
+    undefined;
+
+  if (inputKind === 'video') {
+    const previewUrl =
+      (fileId ? buildDriveVideoPreviewUrl(fileId) : null) ||
+      sanitizeMediaUrl(json.mediaUrl || json.imageUrl || json.webViewLink);
+    const safeUrl = sanitizeMediaUrl(previewUrl);
+    const thumbnailUrl = fileId ? buildDriveThumbnailUrl(fileId, 800) || undefined : undefined;
+    return { safeUrl, fileId, thumbnailUrl };
   }
 
+  if (inputKind === 'gif') {
+    const gifUrl =
+      (fileId ? buildDriveGifUrl(fileId) : null) ||
+      sanitizeMediaUrl(json.mediaUrl || json.imageUrl);
+    const safeUrl = sanitizeMediaUrl(gifUrl);
+    const thumbnailUrl = fileId ? buildDriveThumbnailUrl(fileId, 1600) || undefined : undefined;
+    return { safeUrl, fileId, thumbnailUrl };
+  }
+
+  const candidate =
+    json.imageUrl || json.mediaUrl || (fileId ? buildDriveThumbnailUrl(fileId, 1600) : null);
+  const safeUrl = sanitizeMediaUrl(candidate);
+  return { safeUrl, fileId, thumbnailUrl: safeUrl || undefined };
+}
+
+/**
+ * מעלה מדיה בודדת (תמונה, GIF מונפש או סרטון קצר ב-Base64) ל-Google Drive
+ * ומחזיר פירוט תוצאה (שימושי להצגת סטטוס/שגיאת העלאה ברורה בטופס).
+ */
+export async function uploadMediaToGoogleDriveDetailed(
+  dataUrl: string,
+  meta?: { system?: string; testCaseId?: string; label?: string }
+): Promise<GoogleDriveMediaUploadOutcome> {
+  const scriptUrl = getSavedGoogleDriveUrl();
+  if (!scriptUrl) {
+    return { ok: false, url: dataUrl, usedDrive: false, error: 'Google Drive אינו מחובר' };
+  }
+  if (!isInlineDataUrlMedia(dataUrl)) {
+    return { ok: true, url: dataUrl, usedDrive: false };
+  }
+
+  const isVideo = isDataUrlVideo(dataUrl);
+  const isGif = !isVideo && isDataUrlGif(dataUrl);
+  const inputKind: 'image' | 'gif' | 'video' = isVideo ? 'video' : isGif ? 'gif' : 'image';
+  // Normalize video dataUrl (;codecs=... stripped) so existing deployed Apps Script parses mimeType accurately
+  const payloadDataUrl = isVideo ? normalizeVideoDataUrl(dataUrl) : dataUrl;
+
   try {
-    const fileName = `מערכת_${meta?.system || 'כללי'}_תסריט_${meta?.testCaseId || '0'}_${Date.now()}`;
+    const prefix = isVideo ? 'סרטון' : isGif ? 'אנימציה' : 'מערכת';
+    const fileName = `${prefix}_${meta?.system || 'כללי'}_תסריט_${meta?.testCaseId || '0'}_${Date.now()}`;
     const reqBody = await buildGoogleDriveRequestBodyAsync('UPLOAD_IMAGE', {
-      dataUrl,
+      dataUrl: payloadDataUrl,
       system: meta?.system || 'כללי',
-      fileName
+      fileName,
+      mediaType: inputKind
     });
     const res = await fetch(scriptUrl, {
       method: 'POST',
@@ -582,21 +678,72 @@ export async function uploadImageToGoogleDrive(
       redirect: 'follow'
     });
 
-    if (!res.ok) return dataUrl;
-    const json = (await res.json()) as GoogleDriveUploadResult;
-    if (json && json.ok && json.imageUrl) {
-      const safeUrl = sanitizeImageUrl(json.imageUrl);
-      if (safeUrl) return safeUrl;
+    if (!res.ok) {
+      return {
+        ok: false,
+        url: payloadDataUrl,
+        usedDrive: false,
+        error: `שגיאת שרת Google Drive (${res.status})`
+      };
     }
-    return dataUrl;
-  } catch {
-    // במידה ואין חיבור רגעי, שומר את התמונה המקורית כך ששום מידע לא הולך לאיבוד
-    return dataUrl;
+
+    const json = (await res.json()) as GoogleDriveUploadResult;
+    if (json && json.ok) {
+      const resolved = resolveUploadedDriveMediaUrl(json, inputKind);
+      if (resolved.safeUrl) {
+        return {
+          ok: true,
+          url: resolved.safeUrl,
+          usedDrive: true,
+          fileId: resolved.fileId,
+          thumbnailUrl: resolved.thumbnailUrl
+        };
+      }
+    }
+
+    return {
+      ok: false,
+      url: payloadDataUrl,
+      usedDrive: false,
+      error: json?.error || 'לא התקבל קישור תקין מ-Google Drive'
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      url: payloadDataUrl,
+      usedDrive: false,
+      error: err?.message || 'שגיאת תקשורת מול Google Drive'
+    };
   }
 }
 
 /**
- * מעלה מערך של צילומי מסך ל-Google Drive (רק אלו שעדיין ב-Base64) ומחזיר מערך קישורים קלים
+ * מעלה מדיה בודדת (תמונה / GIF / וידאו Base64) ל-Google Drive ומחזיר קישור קל ומהיר (תאימות מלאה אחורה)
+ */
+export async function uploadMediaToGoogleDrive(
+  dataUrl: string,
+  meta?: { system?: string; testCaseId?: string; label?: string }
+): Promise<string> {
+  const outcome = await uploadMediaToGoogleDriveDetailed(dataUrl, meta);
+  return outcome.ok && outcome.url ? outcome.url : dataUrl;
+}
+
+export async function uploadImageToGoogleDrive(
+  dataUrl: string,
+  meta?: { system?: string; testCaseId?: string; label?: string }
+): Promise<string> {
+  return uploadMediaToGoogleDrive(dataUrl, meta);
+}
+
+export async function uploadScreenshotToGoogleDrive(
+  dataUrl: string,
+  meta?: { system?: string; testCaseId?: string; label?: string }
+): Promise<string> {
+  return uploadMediaToGoogleDrive(dataUrl, meta);
+}
+
+/**
+ * מעלה מערך של צילומי מסך ומדיה ל-Google Drive (רק אלו שעדיין ב-Base64) ומחזיר מערך קישורים קלים
  */
 export async function uploadScreenshotsArrayToGoogleDrive(
   screenshots: string[],
@@ -608,11 +755,12 @@ export async function uploadScreenshotsArrayToGoogleDrive(
   }
 
   const results = await Promise.all(
-    screenshots.map((img, idx) => {
-      if (!isDataUrlImage(img)) return Promise.resolve(img);
-      return uploadImageToGoogleDrive(img, {
+    screenshots.map((media, idx) => {
+      if (!isInlineDataUrlMedia(media)) return Promise.resolve(media);
+      const isVid = isDataUrlVideo(media);
+      return uploadMediaToGoogleDrive(media, {
         system: meta?.system,
-        testCaseId: `${meta?.testCaseId || '0'}_תמונה_${idx + 1}`
+        testCaseId: `${meta?.testCaseId || '0'}_${isVid ? 'סרטון' : 'תמונה'}_${idx + 1}`
       });
     })
   );

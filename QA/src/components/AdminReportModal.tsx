@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { StdIssue, StdPlatform, StdStatus, STATUSES } from '../types/std';
 import { PlatformIcon } from './IssueCard';
+import { MediaThumbnail } from './MediaThumbnail';
 import { useModalUx } from '../utils/modalViewportAndBack';
 
 interface AdminReportModalProps {
@@ -844,10 +845,13 @@ export const AdminReportModal: React.FC<AdminReportModalProps> = ({
                         {/* Device Mockup Frame */}
                         <div className="w-full aspect-[9/16] rounded-2xl bg-slate-950 p-1.5 border-2 border-slate-800 shadow-md group-hover:scale-[1.02] transition overflow-hidden relative">
                           <div className="w-8 h-1 bg-slate-800 rounded-full mx-auto mb-1" />
-                          <img
+                          <MediaThumbnail
                             src={sample.image}
                             alt={sample.subject}
-                            className="w-full h-[calc(100%-8px)] object-cover rounded-xl bg-slate-900"
+                            objectFit="cover"
+                            compact
+                            className="w-full h-[calc(100%-8px)] rounded-xl bg-slate-900"
+                            mediaClassName="rounded-xl"
                           />
                         </div>
 

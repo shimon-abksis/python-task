@@ -27,6 +27,8 @@ import {
 } from '../types/std';
 import { extractImagesFromClipboardEvent } from '../utils/imageUtils';
 import { sanitizeImageUrl } from '../utils/securityUtils';
+import { getMediaInfo, isVideoUrl } from '../utils/mediaUtils';
+import { MediaThumbnail } from './MediaThumbnail';
 
 interface IssueCardProps {
   issue: StdIssue;
@@ -231,16 +233,24 @@ export const IssueCard: React.FC<IssueCardProps> = ({
           </p>
         </div>
 
-        {/* Uncropped Screenshots Preview Gallery */}
-        {issue.screenshots && issue.screenshots.length > 0 && (
+        {/* Uncropped Screenshots & Video Preview Gallery */}
+        {issue.screenshots && issue.screenshots.length > 0 && (() => {
+          const hasAnyVideo = issue.screenshots.some((s) => isVideoUrl(s));
+          return (
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-300">
               <span className="font-semibold flex items-center gap-1.5">
                 <ImagePlus className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
-                <span>צילומי מסך מצורפים ({issue.screenshots.length})</span>
+                <span>
+                  {hasAnyVideo
+                    ? `מדיה וצילומי מסך מצורפים (${issue.screenshots.length})`
+                    : `צילומי מסך מצורפים (${issue.screenshots.length})`}
+                </span>
               </span>
               <span className="text-[11px] text-indigo-600 dark:text-indigo-400 font-medium">
-                לחץ על תמונה לפתיחה במסך מלא וזום
+                {hasAnyVideo
+                  ? 'לחץ לפתיחת תמונה או לניגון סרטון במסך מלא'
+                  : 'לחץ על תמונה לפתיחה במסך מלא וזום'}
               </span>
             </div>
 
@@ -250,8 +260,8 @@ export const IssueCard: React.FC<IssueCardProps> = ({
               }`}
             >
               {issue.screenshots.map((rawSrc, idx) => {
-                const src = sanitizeImageUrl(rawSrc);
-                if (!src) return null;
+                const mediaInfo = getMediaInfo(rawSrc);
+                if (!mediaInfo) return null;
                 return (
                 <div
                   key={idx}
@@ -262,28 +272,31 @@ export const IssueCard: React.FC<IssueCardProps> = ({
                       `תסריט #${issue.testCaseId} - ${issue.subject}`
                     )
                   }
-                  className="group/img relative rounded-xl overflow-hidden bg-slate-900/95 border border-slate-200 dark:border-slate-700 flex items-center justify-center h-48 sm:h-56 cursor-zoom-in p-1.5 transition hover:border-indigo-400"
+                  className={`group/img relative rounded-xl overflow-hidden bg-slate-900/95 border border-slate-200 dark:border-slate-700 flex items-center justify-center h-48 sm:h-56 ${
+                    mediaInfo.isVideo ? 'cursor-pointer' : 'cursor-zoom-in'
+                  } p-1.5 transition hover:border-indigo-400`}
                 >
-                  {/* object-contain ensures screenshots are NEVER squished or cropped */}
-                  <img
-                    src={src}
-                    alt={`צילום מסך ${idx + 1}`}
-                    loading="lazy"
-                    decoding="async"
-                    className="max-h-full max-w-full object-contain rounded-lg transition duration-200 group-hover/img:scale-[1.02]"
+                  <MediaThumbnail
+                    src={rawSrc}
+                    alt={mediaInfo.isVideo ? `סרטון ${idx + 1}` : `צילום מסך ${idx + 1}`}
+                    className="w-full h-full rounded-lg"
+                    mediaClassName="rounded-lg transition duration-200 group-hover/img:scale-[1.02]"
                   />
-                  <div className="absolute inset-0 bg-slate-950/0 group-hover/img:bg-slate-950/30 transition flex items-center justify-center">
-                    <span className="opacity-0 group-hover/img:opacity-100 transition transform translate-y-1 group-hover/img:translate-y-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-900/90 text-white text-xs font-medium shadow-lg">
-                      <Maximize2 className="w-3.5 h-3.5 text-indigo-400" />
-                      <span>הגדל למסך מלא + זום</span>
-                    </span>
-                  </div>
+                  {!mediaInfo.isVideo && (
+                    <div className="absolute inset-0 bg-slate-950/0 group-hover/img:bg-slate-950/30 transition flex items-center justify-center">
+                      <span className="opacity-0 group-hover/img:opacity-100 transition transform translate-y-1 group-hover/img:translate-y-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-900/90 text-white text-xs font-medium shadow-lg">
+                        <Maximize2 className="w-3.5 h-3.5 text-indigo-400" />
+                        <span>הגדל למסך מלא + זום</span>
+                      </span>
+                    </div>
+                  )}
                 </div>
                 );
               })}
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* Meta Info Row: Reporter & Timestamp */}
         <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-300 font-medium pt-1">
@@ -369,14 +382,13 @@ export const IssueCard: React.FC<IssueCardProps> = ({
                           `הערה מאת ${c.author} (תסריט #${issue.testCaseId})`
                         )
                       }
-                      className="mt-1.5 h-28 rounded-lg bg-slate-900 p-1 flex items-center justify-center cursor-zoom-in border border-slate-200 dark:border-slate-700"
+                      className="group/img mt-1.5 h-28 rounded-lg bg-slate-900 p-1 flex items-center justify-center cursor-pointer border border-slate-200 dark:border-slate-700 overflow-hidden"
                     >
-                      <img
-                        src={sanitizeImageUrl(c.screenshot)!}
-                        alt="צילום מסך בהערה"
-                        loading="lazy"
-                        decoding="async"
-                        className="max-h-full max-w-full object-contain rounded"
+                      <MediaThumbnail
+                        src={c.screenshot}
+                        alt="מדיה מצורפת בהערה"
+                        compact
+                        className="w-full h-full rounded"
                       />
                     </div>
                   )}

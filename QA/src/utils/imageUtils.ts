@@ -1,8 +1,39 @@
+import {
+  isGifFile,
+  isSvgFile,
+  MAX_GIF_DRIVE_BYTES,
+  normalizeVideoDataUrl,
+  sanitizeMediaUrl,
+  validateMediaFile
+} from './mediaUtils';
+
+function readBlobAsDataUrl(file: File | Blob, errorLabel = 'שגיאה בקריאת הקובץ'): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(errorLabel));
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.readAsDataURL(file);
+  });
+}
+
 /**
  * דחיסה חכמה של צילום מסך תוך שמירה על חדות טקסטים קטנים (למשל צילומי מסך ממובייל)
- * כדי להבטיח סנכרון מיידי ומהיר בענן
+ * כדי להבטיח סנכרון מיידי ומהיר בענן.
+ * קבצי GIF מונפשים אינם עוברים דרך <canvas> כדי לא להקפיא את האנימציה.
  */
 export async function processScreenshotFile(file: File | Blob): Promise<string> {
+  if (isSvgFile(file)) {
+    throw new Error('קבצי SVG חסומים מטעמי אבטחה');
+  }
+
+  // Preserve animated GIFs without canvas re-encoding (which would freeze animation to frame 1)
+  if (isGifFile(file)) {
+    if (typeof file.size === 'number' && file.size > MAX_GIF_DRIVE_BYTES) {
+      throw new Error('קובץ ה-GIF גדול מדי (המגבלה המרבית היא 10MB)');
+    }
+    return readBlobAsDataUrl(file, 'שגיאה בקריאת קובץ ה-GIF');
+  }
+
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('שגיאה בקריאת קובץ התמונה'));
@@ -53,6 +84,42 @@ export async function processScreenshotFile(file: File | Blob): Promise<string> 
     };
     reader.readAsDataURL(file);
   });
+}
+
+/**
+ * עיבוד מאובטח לקובץ מדיה (תמונה רגילה, GIF מונפש, או סרטון קצר MP4/WebM/MOV)
+ * כולל אכיפת מגבלות משקל לפי חיבור Google Drive ושמירת אנימציית GIF.
+ */
+export async function processMediaFile(
+  file: File | Blob,
+  options: { hasGoogleDrive: boolean }
+): Promise<{ dataUrl: string; kind: 'image' | 'gif' | 'video' }> {
+  const validation = validateMediaFile(file, options);
+  if (!validation.ok) {
+    throw new Error(validation.error);
+  }
+
+  if (validation.kind === 'video') {
+    const rawDataUrl = await readBlobAsDataUrl(file, 'שגיאה בקריאת קובץ הווידאו');
+    return {
+      dataUrl: normalizeVideoDataUrl(rawDataUrl),
+      kind: 'video'
+    };
+  }
+
+  if (validation.kind === 'gif') {
+    const gifDataUrl = await readBlobAsDataUrl(file, 'שגיאה בקריאת קובץ ה-GIF');
+    return {
+      dataUrl: gifDataUrl,
+      kind: 'gif'
+    };
+  }
+
+  const processedImage = await processScreenshotFile(file);
+  return {
+    dataUrl: processedImage,
+    kind: 'image'
+  };
 }
 
 /**
@@ -118,18 +185,22 @@ export async function extractImagesFromClipboardEvent(
     const html = dt.getData('text/html');
     if (html) {
       const match = html.match(/src=["'](data:image\/[a-zA-Z0-9+.-]+;base64,[^"']+)["']/i);
-      if (match && match[1]) {
+      const safe = match && match[1] ? sanitizeMediaUrl(match[1]) : null;
+      if (safe) {
         e.preventDefault();
         e.stopPropagation();
-        return [match[1]];
+        return [safe];
       }
     }
 
     const text = dt.getData('text/plain');
     if (text && text.trim().startsWith('data:image/')) {
-      e.preventDefault();
-      e.stopPropagation();
-      return [text.trim()];
+      const safe = sanitizeMediaUrl(text.trim());
+      if (safe) {
+        e.preventDefault();
+        e.stopPropagation();
+        return [safe];
+      }
     }
   }
 
@@ -146,7 +217,9 @@ export async function readImagesFromSystemClipboard(): Promise<string[]> {
     try {
       const clipboardItems = await navigator.clipboard.read();
       for (const item of clipboardItems) {
-        const imageType = item.types.find((t) => t.startsWith('image/'));
+        const imageType = item.types.find(
+          (t) => t.startsWith('image/') && t.toLowerCase() !== 'image/svg+xml'
+        );
         if (imageType) {
           const blob = await item.getType(imageType);
           const processed = await processScreenshotFile(blob);
@@ -156,8 +229,9 @@ export async function readImagesFromSystemClipboard(): Promise<string[]> {
             const htmlBlob = await item.getType('text/html');
             const htmlText = await htmlBlob.text();
             const match = htmlText.match(/src=["'](data:image\/[a-zA-Z0-9+.-]+;base64,[^"']+)["']/i);
-            if (match && match[1]) {
-              results.push(match[1]);
+            const safe = match && match[1] ? sanitizeMediaUrl(match[1]) : null;
+            if (safe) {
+              results.push(safe);
             }
           } catch {
             // ignore html read error
@@ -173,8 +247,9 @@ export async function readImagesFromSystemClipboard(): Promise<string[]> {
   if (results.length === 0 && typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.readText) {
     try {
       const text = await navigator.clipboard.readText();
-      if (text && text.trim().startsWith('data:image/')) {
-        results.push(text.trim());
+      const safe = text && text.trim().startsWith('data:image/') ? sanitizeMediaUrl(text.trim()) : null;
+      if (safe) {
+        results.push(safe);
       }
     } catch {
       // ignore text read error

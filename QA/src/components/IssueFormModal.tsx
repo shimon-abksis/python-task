@@ -14,7 +14,11 @@ import {
   Download,
   CheckCircle2,
   Plus,
-  RotateCcw
+  RotateCcw,
+  Video,
+  Square,
+  Film,
+  Loader2
 } from 'lucide-react';
 import {
   PLATFORMS,
@@ -29,9 +33,20 @@ import {
 } from '../types/std';
 import {
   extractImagesFromClipboardEvent,
-  processScreenshotFile,
+  processMediaFile,
   readImagesFromSystemClipboard
 } from '../utils/imageUtils';
+import {
+  getMediaInfo,
+  isVideoUrl,
+  MAX_INLINE_MEDIA_BYTES,
+  MAX_SCREEN_RECORDING_SECONDS
+} from '../utils/mediaUtils';
+import {
+  getSavedGoogleDriveUrl,
+  uploadMediaToGoogleDriveDetailed
+} from '../services/googleDriveService';
+import { MediaThumbnail } from './MediaThumbnail';
 import {
   downloadSampleCsvTemplate,
   parseCsvBufferToIssues
@@ -143,10 +158,66 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
   const [annotatingIndex, setAnnotatingIndex] = useState<number | null>(null);
   const [initialComment, setInitialComment] = useState('');
   const [isDraggingOver, setIsDraggingOver] = useState(false);
-  const [pasteNotice, setPasteNotice] = useState(false);
+  const [pasteNotice, setPasteNotice] = useState<string | null>(null);
   const [clipboardHint, setClipboardHint] = useState<string | null>(null);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [mediaUploadStatus, setMediaUploadStatus] = useState<string | null>(null);
+  const [isRecordingScreen, setIsRecordingScreen] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+  const recordingTimerRef = useRef<number | null>(null);
+  const recordingCancelledRef = useRef<boolean>(false);
+
+  const supportsScreenRecording = useMemo(() => {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+    return (
+      typeof navigator.mediaDevices?.getDisplayMedia === 'function' &&
+      typeof MediaRecorder !== 'undefined'
+    );
+  }, []);
+
+  const flashMediaNotice = (label: string) => {
+    setPasteNotice(label);
+    window.setTimeout(() => {
+      setPasteNotice((prev) => (prev === label ? null : prev));
+    }, 3000);
+  };
+
+  const cleanupScreenRecordingResources = () => {
+    if (recordingTimerRef.current !== null) {
+      window.clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    if (screenStreamRef.current) {
+      screenStreamRef.current.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {
+          // ignore
+        }
+      });
+      screenStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+  };
+
+  useEffect(() => {
+    return () => {
+      recordingCancelledRef.current = true;
+      try {
+        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+          mediaRecorderRef.current.stop();
+        }
+      } catch {
+        // ignore
+      }
+      cleanupScreenRecordingResources();
+    };
+  }, []);
 
   // Sync screenshots if editingIssue was opened via global board Ctrl+V
   useEffect(() => {
@@ -161,9 +232,9 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
       const images = await extractImagesFromClipboardEvent(e);
       if (images.length > 0) {
         setClipboardHint(null);
+        setMediaError(null);
         setScreenshots((prev) => [...prev, ...images]);
-        setPasteNotice(true);
-        setTimeout(() => setPasteNotice(false), 2500);
+        flashMediaNotice('צילום מסך נוסף בהצלחה!');
       }
     };
 
@@ -173,12 +244,12 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
 
   const handleDirectClipboardButtonClick = async () => {
     setClipboardHint(null);
+    setMediaError(null);
     try {
       const images = await readImagesFromSystemClipboard();
       if (images.length > 0) {
         setScreenshots((prev) => [...prev, ...images]);
-        setPasteNotice(true);
-        setTimeout(() => setPasteNotice(false), 2500);
+        flashMediaNotice('צילום מסך נוסף בהצלחה!');
         return;
       }
     } catch {
@@ -187,7 +258,7 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
 
     // If on a phone or tablet: screenshots are saved as files in the phone's gallery!
     if (typeof window !== 'undefined' && window.innerWidth < 768) {
-      setClipboardHint('בטלפון צילום מסך נשמר בגלריה – פותח את תיקיית התמונות לבחירה מהירה...');
+      setClipboardHint('בטלפון צילום מסך נשמר בגלריה – פותח את תיקיית המדיה לבחירה מהירה...');
       setTimeout(() => {
         fileInputRef.current?.click();
       }, 350);
@@ -196,21 +267,86 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
     }
   };
 
+  const attachMediaFiles = async (rawFiles: FileList | File[]) => {
+    const files = Array.from(rawFiles || []);
+    if (files.length === 0) return;
+
+    setClipboardHint(null);
+    setMediaError(null);
+
+    const hasGoogleDrive = Boolean(getSavedGoogleDriveUrl());
+    const addedItems: string[] = [];
+    let addedVideoCount = 0;
+    let addedGifCount = 0;
+    const errors: string[] = [];
+
+    try {
+      for (const file of files) {
+        try {
+          setMediaUploadStatus('מעבד קובץ מדיה...');
+          const { dataUrl, kind } = await processMediaFile(file, { hasGoogleDrive });
+
+          if ((kind === 'video' || kind === 'gif') && hasGoogleDrive) {
+            setMediaUploadStatus(
+              kind === 'video'
+                ? 'מעלה סרטון ל-Google Drive...'
+                : 'מעלה GIF מונפש ל-Google Drive...'
+            );
+            const outcome = await uploadMediaToGoogleDriveDetailed(dataUrl, {
+              system: system || 'כללי',
+              testCaseId: testCaseId || 'חדש'
+            });
+            if (outcome.ok && outcome.url) {
+              addedItems.push(outcome.url);
+              if (kind === 'video') addedVideoCount++;
+              else addedGifCount++;
+            } else if (file.size <= MAX_INLINE_MEDIA_BYTES) {
+              addedItems.push(dataUrl);
+              if (kind === 'video') addedVideoCount++;
+              else addedGifCount++;
+              setClipboardHint(
+                'ההעלאה ל-Google Drive נכשלה זמנית — הקובץ צורף מקומית ויסונכרן ברקע.'
+              );
+            } else {
+              errors.push(
+                `העלאת ${kind === 'video' ? 'הסרטון' : 'קובץ ה-GIF'} ל-Google Drive נכשלה (${outcome.error || 'שגיאת חיבור'}). נסה שוב.`
+              );
+            }
+          } else {
+            addedItems.push(dataUrl);
+            if (kind === 'video') addedVideoCount++;
+            else if (kind === 'gif') addedGifCount++;
+          }
+        } catch (err: any) {
+          errors.push(err?.message || 'שגיאה בעיבוד הקובץ שנבחר.');
+        }
+      }
+    } finally {
+      setMediaUploadStatus(null);
+    }
+
+    if (addedItems.length > 0) {
+      setScreenshots((prev) => [...prev, ...addedItems]);
+      if (addedVideoCount > 0 && addedItems.length === addedVideoCount) {
+        flashMediaNotice(
+          hasGoogleDrive ? 'הסרטון הועלה ל-Google Drive בהצלחה!' : 'הסרטון צורף בהצלחה!'
+        );
+      } else if (addedGifCount > 0 && addedItems.length === addedGifCount) {
+        flashMediaNotice('GIF מונפש צורף בהצלחה!');
+      } else {
+        flashMediaNotice('המדיה צורפה בהצלחה!');
+      }
+    }
+
+    if (errors.length > 0) {
+      setMediaError(errors[0]);
+    }
+  };
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
-    const processed: string[] = [];
-    for (let i = 0; i < files.length; i++) {
-      if (files[i].type.startsWith('image/')) {
-        processed.push(await processScreenshotFile(files[i]));
-      }
-    }
-    if (processed.length > 0) {
-      setClipboardHint(null);
-      setScreenshots((prev) => [...prev, ...processed]);
-      setPasteNotice(true);
-      setTimeout(() => setPasteNotice(false), 2500);
-    }
+    await attachMediaFiles(files);
     e.target.value = '';
   };
 
@@ -219,18 +355,127 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
     setIsDraggingOver(false);
     const files = e.dataTransfer.files;
     if (!files || files.length === 0) return;
+    await attachMediaFiles(files);
+  };
 
-    const processed: string[] = [];
-    for (let i = 0; i < files.length; i++) {
-      if (files[i].type.startsWith('image/')) {
-        processed.push(await processScreenshotFile(files[i]));
-      }
+  const stopScreenRecording = (discard = false) => {
+    recordingCancelledRef.current = discard;
+    if (recordingTimerRef.current !== null) {
+      window.clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
     }
-    if (processed.length > 0) {
-      setClipboardHint(null);
-      setScreenshots((prev) => [...prev, ...processed]);
-      setPasteNotice(true);
-      setTimeout(() => setPasteNotice(false), 2500);
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      try {
+        recorder.stop();
+      } catch {
+        cleanupScreenRecordingResources();
+        setIsRecordingScreen(false);
+        setRecordingSeconds(0);
+      }
+    } else {
+      cleanupScreenRecordingResources();
+      setIsRecordingScreen(false);
+      setRecordingSeconds(0);
+    }
+  };
+
+  const startScreenRecording = async () => {
+    if (!supportsScreenRecording || isRecordingScreen || Boolean(mediaUploadStatus)) return;
+    setMediaError(null);
+    setClipboardHint(null);
+    recordingCancelledRef.current = false;
+    recordedChunksRef.current = [];
+
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 24, max: 30 } },
+        audio: false
+      });
+
+      screenStreamRef.current = stream;
+
+      const candidateMimeTypes = [
+        'video/webm;codecs=vp9',
+        'video/webm;codecs=vp8',
+        'video/webm',
+        'video/mp4'
+      ];
+      const chosenMimeType =
+        candidateMimeTypes.find((mt) => {
+          try {
+            return MediaRecorder.isTypeSupported(mt);
+          } catch {
+            return false;
+          }
+        }) || '';
+
+      const recorderOptions: MediaRecorderOptions = {
+        videoBitsPerSecond: 1_500_000,
+        ...(chosenMimeType ? { mimeType: chosenMimeType } : {})
+      };
+
+      const recorder = new MediaRecorder(stream, recorderOptions);
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev: BlobEvent) => {
+        if (ev.data && ev.data.size > 0) {
+          recordedChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const wasCancelled = recordingCancelledRef.current;
+        const chunks = [...recordedChunksRef.current];
+        recordedChunksRef.current = [];
+        const rawMime = (recorder.mimeType || chosenMimeType || 'video/webm').split(';')[0].trim();
+        const safeMime =
+          rawMime === 'video/mp4' || rawMime === 'video/quicktime' ? rawMime : 'video/webm';
+        const ext = safeMime === 'video/mp4' ? 'mp4' : safeMime === 'video/quicktime' ? 'mov' : 'webm';
+
+        cleanupScreenRecordingResources();
+        setIsRecordingScreen(false);
+        setRecordingSeconds(0);
+
+        if (wasCancelled || chunks.length === 0) return;
+
+        const blob = new Blob(chunks, { type: safeMime });
+        const recordedFile = new File([blob], `screen-recording-${Date.now()}.${ext}`, {
+          type: safeMime
+        });
+        void attachMediaFiles([recordedFile]);
+      };
+
+      // If user clicks browser's built-in "Stop sharing" banner, finish and attach cleanly
+      const videoTrack = stream.getVideoTracks()[0];
+      if (videoTrack) {
+        videoTrack.addEventListener('ended', () => {
+          if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+            stopScreenRecording(false);
+          }
+        });
+      }
+
+      recorder.start(250);
+      setIsRecordingScreen(true);
+      setRecordingSeconds(0);
+
+      let elapsed = 0;
+      recordingTimerRef.current = window.setInterval(() => {
+        elapsed += 1;
+        setRecordingSeconds(elapsed);
+        if (elapsed >= MAX_SCREEN_RECORDING_SECONDS) {
+          stopScreenRecording(false);
+        }
+      }, 1000);
+    } catch (err: any) {
+      cleanupScreenRecordingResources();
+      setIsRecordingScreen(false);
+      setRecordingSeconds(0);
+      const errName = String(err?.name || '');
+      if (errName !== 'NotAllowedError' && errName !== 'AbortError') {
+        setMediaError('לא ניתן להתחיל הקלטת מסך בדפדפן זה. ניתן להעלות קובץ וידאו ישירות מהמחשב.');
+      }
     }
   };
 
@@ -755,16 +1000,16 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
             />
           </div>
 
-          {/* Screenshot Paste (Ctrl+V / Direct Clipboard Button) & Drag-and-Drop Zone */}
+          {/* Screenshot / GIF / Video Paste, Upload, Drag-and-Drop & Screen Recorder Zone */}
           <div>
             <div className="flex items-center justify-between mb-1.5">
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
-                צילומי מסך והמחשות
+                צילומי מסך, GIF וסרטונים
               </label>
               {pasteNotice && (
                 <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-600 dark:text-emerald-400 animate-bounce">
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>צילום מסך נוסף בהצלחה!</span>
+                  <span>{pasteNotice}</span>
                 </span>
               )}
             </div>
@@ -780,13 +1025,15 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
               className={`border-2 border-dashed rounded-2xl p-4 text-center transition focus:outline-none focus:border-indigo-500 focus:bg-indigo-50/30 ${
                 isDraggingOver
                   ? 'border-indigo-600 bg-indigo-50/80 dark:bg-indigo-950/60'
+                  : isRecordingScreen
+                  ? 'border-rose-500 bg-rose-50/60 dark:bg-rose-950/30'
                   : 'border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40'
               }`}
             >
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/*"
+                accept="image/*,video/mp4,video/webm,video/quicktime"
                 multiple
                 onChange={handleFileChange}
                 className="hidden"
@@ -794,29 +1041,86 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
 
               <div className="flex flex-col items-center justify-center gap-3">
                 <div className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200">
-                  הדבק צילום מסך ישירות מהלוח (<kbd className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-slate-100 font-mono text-xs">Ctrl + V</kbd>) או השתמש בכפתורים:
+                  הדבק צילום מסך מהלוח (<kbd className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-slate-100 font-mono text-xs">Ctrl + V</kbd>), גרור תמונה / GIF / וידאו או השתמש בכפתורים:
                 </div>
 
-                {/* Two Distinct Action Buttons: 1) Paste from Clipboard, 2) Choose File */}
-                <div className="flex flex-wrap items-center justify-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={handleDirectClipboardButtonClick}
-                    className="flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition cursor-pointer"
-                  >
-                    <ClipboardPaste className="w-4 h-4" />
-                    <span>הדבק תמונה מהלוח (Clipboard)</span>
-                  </button>
+                {/* Live Screen Recording Banner */}
+                {isRecordingScreen ? (
+                  <div className="flex flex-wrap items-center justify-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-rose-600/10 dark:bg-rose-500/15 border border-rose-300 dark:border-rose-500/40">
+                    <span className="inline-flex items-center gap-2 text-xs font-extrabold text-rose-700 dark:text-rose-300">
+                      <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-pulse" />
+                      <span>מקליט מסך</span>
+                      <span className="font-mono tabular-nums px-2 py-0.5 rounded-md bg-rose-600 text-white text-[11px]">
+                        00:{String(recordingSeconds).padStart(2, '0')} / 00:{MAX_SCREEN_RECORDING_SECONDS}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => stopScreenRecording(false)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm transition cursor-pointer"
+                    >
+                      <Square className="w-3.5 h-3.5 fill-white" />
+                      <span>עצור וצרף</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => stopScreenRecording(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-700 text-xs font-bold transition cursor-pointer"
+                    >
+                      ביטול
+                    </button>
+                  </div>
+                ) : (
+                  /* Action Buttons: 1) Paste from Clipboard, 2) Choose Media File, 3) Record Screen (Desktop) */
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      disabled={Boolean(mediaUploadStatus)}
+                      onClick={handleDirectClipboardButtonClick}
+                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold shadow-sm transition cursor-pointer"
+                    >
+                      <ClipboardPaste className="w-4 h-4" />
+                      <span>הדבק מהלוח</span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="flex items-center gap-2 px-4 py-2 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-bold transition cursor-pointer"
-                  >
-                    <UploadCloud className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                    <span>בחר צילום מסך מהגלריה / מהנייד</span>
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      disabled={Boolean(mediaUploadStatus)}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-bold transition cursor-pointer"
+                    >
+                      <UploadCloud className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                      <span>בחר תמונה / GIF / וידאו</span>
+                    </button>
+
+                    {supportsScreenRecording && (
+                      <button
+                        type="button"
+                        disabled={Boolean(mediaUploadStatus)}
+                        onClick={startScreenRecording}
+                        className="hidden sm:flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/60 disabled:opacity-50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/80 text-xs font-bold transition cursor-pointer"
+                        title={`הקלט קליפ מסך קצר עד ${MAX_SCREEN_RECORDING_SECONDS} שניות וצרף ישירות לתקלה`}
+                      >
+                        <Video className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+                        <span>הקלט מסך</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {mediaUploadStatus && (
+                  <div className="inline-flex items-center gap-2 text-xs font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 px-3.5 py-2 rounded-xl border border-indigo-200 dark:border-indigo-800">
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    <span>{mediaUploadStatus}</span>
+                  </div>
+                )}
+
+                {mediaError && (
+                  <div className="flex items-start gap-2 text-right text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-800 max-w-lg">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{mediaError}</span>
+                  </div>
+                )}
 
                 {clipboardHint && (
                   <div className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 px-3 py-1.5 rounded-lg border border-amber-200 dark:border-amber-800">
@@ -826,48 +1130,60 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
                 )}
 
                 <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  ניתן גם לגרור תמונות לכאן • לחץ על "סמן על התמונה" כדי לצייר חץ או להקיף את השגיאה
+                  נתמך: תמונות, GIF מונפש וסרטוני MP4 / WebM / MOV (עד 15MB עם Google Drive או עד 2MB מקומית) • לתמונות ניתן ללחוץ "סמן על התמונה"
                 </div>
               </div>
             </div>
 
-            {/* Pasted / Uploaded Screenshots Preview with Built-In Annotator Button */}
+            {/* Pasted / Uploaded Screenshots & Videos Preview */}
             {screenshots.length > 0 && (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-3">
-                {screenshots.map((src, idx) => (
-                  <div
-                    key={idx}
-                    className="relative group rounded-xl bg-slate-900 border border-slate-200 dark:border-slate-700 h-36 p-1.5 flex items-center justify-center overflow-hidden"
-                  >
-                    <img
-                      src={src}
-                      alt={`צילום מסך ${idx + 1}`}
-                      className="max-h-full max-w-full object-contain rounded"
-                    />
-                    <div className="absolute top-2 left-2 right-2 flex items-center justify-between gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setAnnotatingIndex(idx)}
-                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600/95 hover:bg-indigo-700 text-white text-[11px] font-bold shadow transition cursor-pointer"
-                        title="צייר חץ, עיגול או הדגשה על צילום המסך"
-                      >
-                        <PenTool className="w-3 h-3" />
-                        <span>סמן על התמונה</span>
-                      </button>
+                {screenshots.map((src, idx) => {
+                  const mediaInfo = getMediaInfo(src);
+                  const isVid = Boolean(mediaInfo?.isVideo);
+                  return (
+                    <div
+                      key={idx}
+                      className="relative group/img rounded-xl bg-slate-900 border border-slate-200 dark:border-slate-700 h-36 p-1.5 flex items-center justify-center overflow-hidden"
+                    >
+                      <MediaThumbnail
+                        src={src}
+                        alt={isVid ? `סרטון ${idx + 1}` : `צילום מסך ${idx + 1}`}
+                        className="w-full h-full rounded"
+                        showBadge={!isVid}
+                      />
+                      <div className="absolute top-2 left-2 right-2 flex items-center justify-between gap-1 z-10">
+                        {isVid ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-950/85 border border-white/20 text-white text-[11px] font-bold shadow">
+                            <Film className="w-3 h-3 text-sky-400" />
+                            <span>וידאו</span>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setAnnotatingIndex(idx)}
+                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600/95 hover:bg-indigo-700 text-white text-[11px] font-bold shadow transition cursor-pointer"
+                            title="צייר חץ, עיגול או הדגשה על צילום המסך"
+                          >
+                            <PenTool className="w-3 h-3" />
+                            <span>סמן על התמונה</span>
+                          </button>
+                        )}
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setScreenshots((prev) => prev.filter((_, i) => i !== idx))
-                        }
-                        className="p-1.5 rounded-lg bg-red-600/90 hover:bg-red-700 text-white shadow transition cursor-pointer"
-                        title="הסר תמונה"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setScreenshots((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="p-1.5 rounded-lg bg-red-600/90 hover:bg-red-700 text-white shadow transition cursor-pointer"
+                          title={isVid ? 'הסר סרטון' : 'הסר תמונה'}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -899,9 +1215,21 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={!system.trim() || !testCaseId.trim() || !subject.trim() || !description.trim()}
+              disabled={
+                !system.trim() ||
+                !testCaseId.trim() ||
+                !subject.trim() ||
+                !description.trim() ||
+                Boolean(mediaUploadStatus) ||
+                isRecordingScreen
+              }
               className={`flex items-center gap-1.5 sm:gap-2 px-4 sm:px-6 py-2.5 rounded-xl text-white text-xs sm:text-sm font-bold shadow-md transition whitespace-nowrap ${
-                !system.trim() || !testCaseId.trim() || !subject.trim() || !description.trim()
+                !system.trim() ||
+                !testCaseId.trim() ||
+                !subject.trim() ||
+                !description.trim() ||
+                Boolean(mediaUploadStatus) ||
+                isRecordingScreen
                   ? 'bg-slate-400 dark:bg-slate-700 cursor-not-allowed opacity-60 shadow-none'
                   : 'bg-indigo-600 hover:bg-indigo-700 shadow-indigo-600/20 cursor-pointer'
               }`}
@@ -923,8 +1251,10 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
         )}
       </div>
 
-      {/* Built-in Screenshot Annotator Modal */}
-      {annotatingIndex !== null && screenshots[annotatingIndex] && (
+      {/* Built-in Screenshot Annotator Modal (Images only — never videos) */}
+      {annotatingIndex !== null &&
+        screenshots[annotatingIndex] &&
+        !isVideoUrl(screenshots[annotatingIndex]) && (
         <ScreenshotAnnotatorModal
           imageSrc={screenshots[annotatingIndex]}
           onSave={(annotatedUrl) => {

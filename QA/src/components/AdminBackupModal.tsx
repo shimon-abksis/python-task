@@ -25,12 +25,12 @@ import {
   GOOGLE_APPS_SCRIPT_CODE,
   getSavedGoogleDriveSecret,
   getSavedGoogleDriveUrl,
-  isDataUrlImage,
+  isDataUrlMedia,
   saveAutoBackupToGoogleDrive,
   setSavedGoogleDriveSecret,
   setSavedGoogleDriveUrl,
   testGoogleDriveConnection,
-  uploadImageToGoogleDrive
+  uploadMediaToGoogleDrive
 } from '../services/googleDriveService';
 import { syncService } from '../services/syncService';
 import { useModalUx } from '../utils/modalViewportAndBack';
@@ -86,17 +86,17 @@ export const AdminBackupModal: React.FC<AdminBackupModalProps> = ({
 
   // Count how many screenshots are currently Base64 vs already on Google Drive
   const base64ImagesCount = issues.reduce((acc, iss) => {
-    const inIssue = (iss.screenshots || []).filter(isDataUrlImage).length;
+    const inIssue = (iss.screenshots || []).filter(isDataUrlMedia).length;
     const inComments = (iss.comments || []).filter(
-      (c) => c.screenshot && isDataUrlImage(c.screenshot)
+      (c) => c.screenshot && isDataUrlMedia(c.screenshot)
     ).length;
     return acc + inIssue + inComments;
   }, 0);
 
   const driveImagesCount = issues.reduce((acc, iss) => {
-    const inIssue = (iss.screenshots || []).filter((s) => !isDataUrlImage(s)).length;
+    const inIssue = (iss.screenshots || []).filter((s) => !isDataUrlMedia(s)).length;
     const inComments = (iss.comments || []).filter(
-      (c) => c.screenshot && !isDataUrlImage(c.screenshot)
+      (c) => c.screenshot && !isDataUrlMedia(c.screenshot)
     ).length;
     return acc + inIssue + inComments;
   }, 0);
@@ -168,11 +168,11 @@ export const AdminBackupModal: React.FC<AdminBackupModalProps> = ({
 
         for (let sIdx = 0; sIdx < (iss.screenshots || []).length; sIdx++) {
           const sc = iss.screenshots[sIdx];
-          if (isDataUrlImage(sc)) {
+          if (isDataUrlMedia(sc)) {
             setMigrationProgress(
-              `מעלה תמונה ${migratedCount + 1} מתוך ${base64ImagesCount} ל-Google Drive...`
+              `מעלה מדיה ${migratedCount + 1} מתוך ${base64ImagesCount} ל-Google Drive...`
             );
-            const url = await uploadImageToGoogleDrive(sc, {
+            const url = await uploadMediaToGoogleDrive(sc, {
               system: iss.system,
               testCaseId: `${iss.testCaseId}_${sIdx + 1}`
             });
@@ -185,11 +185,11 @@ export const AdminBackupModal: React.FC<AdminBackupModalProps> = ({
 
         const nextComments = [];
         for (const c of iss.comments || []) {
-          if (c.screenshot && isDataUrlImage(c.screenshot)) {
+          if (c.screenshot && isDataUrlMedia(c.screenshot)) {
             setMigrationProgress(
-              `מעלה תמונה ${migratedCount + 1} מתוך ${base64ImagesCount} ל-Google Drive...`
+              `מעלה מדיה ${migratedCount + 1} מתוך ${base64ImagesCount} ל-Google Drive...`
             );
-            const url = await uploadImageToGoogleDrive(c.screenshot, {
+            const url = await uploadMediaToGoogleDrive(c.screenshot, {
               system: iss.system,
               testCaseId: `${iss.testCaseId}_הערה`
             });

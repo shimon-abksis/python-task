@@ -21,8 +21,11 @@ import {
   CheckCircle2,
   AlertCircle,
   HelpCircle,
-  Hourglass
+  Hourglass,
+  Film
 } from 'lucide-react';
+import { getMediaInfo, isVideoUrl } from '../utils/mediaUtils';
+import { MediaThumbnail } from './MediaThumbnail';
 
 interface KanbanBoardProps {
   issues: StdIssue[];
@@ -278,38 +281,63 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                           </p>
                         )}
 
-                        {/* Screenshots Thumbnail Preview */}
-                        {issue.screenshots && issue.screenshots.length > 0 && (
-                          <div className="mb-2.5">
-                            <div
-                              onClick={() =>
-                                onOpenLightbox(
-                                  issue.screenshots!,
-                                  0,
-                                  `תסריט #${issue.testCaseId} - ${issue.subject}`
-                                )
-                              }
-                              className="relative h-20 w-full rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 cursor-pointer group/img"
-                            >
-                              <img
-                                src={issue.screenshots[0]}
-                                alt="צילום מסך"
-                                className="w-full h-full object-cover transition duration-200 group-hover/img:scale-105"
-                                loading="lazy"
-                              />
-                              <div className="absolute inset-0 bg-black/20 group-hover/img:bg-black/35 transition flex items-center justify-center">
-                                <span className="bg-black/70 backdrop-blur-xs text-white text-[10px] font-semibold px-2 py-0.5 rounded-md flex items-center gap-1">
-                                  <ImageIcon className="w-3 h-3 text-cyan-300" />
-                                  <span>
-                                    {issue.screenshots.length > 1
-                                      ? `${issue.screenshots.length} תמונות`
-                                      : 'הגדל תמונה'}
+                        {/* Screenshots / Video Thumbnail Preview */}
+                        {issue.screenshots && issue.screenshots.length > 0 && (() => {
+                          const firstInfo = getMediaInfo(issue.screenshots[0]);
+                          if (!firstInfo) return null;
+                          const hasAnyVideo = issue.screenshots.some((s) => isVideoUrl(s));
+                          return (
+                            <div className="mb-2.5">
+                              <div
+                                onClick={() =>
+                                  onOpenLightbox(
+                                    issue.screenshots!,
+                                    0,
+                                    `תסריט #${issue.testCaseId} - ${issue.subject}`
+                                  )
+                                }
+                                className="relative h-20 w-full rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-900 cursor-pointer group/img"
+                              >
+                                <MediaThumbnail
+                                  src={issue.screenshots[0]}
+                                  alt={firstInfo.isVideo ? 'סרטון מצורף' : 'צילום מסך'}
+                                  objectFit="cover"
+                                  compact
+                                  showBadge={false}
+                                  className="w-full h-full"
+                                  mediaClassName="transition duration-200 group-hover/img:scale-105"
+                                />
+                                {!firstInfo.isVideo ? (
+                                  <div className="absolute inset-0 bg-black/20 group-hover/img:bg-black/35 transition flex items-center justify-center">
+                                    <span className="bg-black/70 backdrop-blur-xs text-white text-[10px] font-semibold px-2 py-0.5 rounded-md flex items-center gap-1">
+                                      {hasAnyVideo ? (
+                                        <Film className="w-3 h-3 text-sky-300" />
+                                      ) : (
+                                        <ImageIcon className="w-3 h-3 text-cyan-300" />
+                                      )}
+                                      <span>
+                                        {issue.screenshots.length > 1
+                                          ? hasAnyVideo
+                                            ? `${issue.screenshots.length} קבצי מדיה`
+                                            : `${issue.screenshots.length} תמונות`
+                                          : 'הגדל תמונה'}
+                                      </span>
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <span className="absolute bottom-1 right-1 bg-black/75 backdrop-blur-xs text-white text-[10px] font-bold px-2 py-0.5 rounded-md flex items-center gap-1">
+                                    <Film className="w-3 h-3 text-sky-300" />
+                                    <span>
+                                      {issue.screenshots.length > 1
+                                        ? `וידאו +${issue.screenshots.length - 1}`
+                                        : 'נגן סרטון'}
+                                    </span>
                                   </span>
-                                </span>
+                                )}
                               </div>
                             </div>
-                          </div>
-                        )}
+                          );
+                        })()}
 
                         {/* Footer Info Row: Reporter, Comments & Actions */}
                         <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-700/60 text-[11px] text-slate-500 dark:text-slate-400">

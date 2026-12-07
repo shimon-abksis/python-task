@@ -104,13 +104,13 @@ import { computeWorkspaceImageStats } from '../utils/quotaImageStats';
 import {
   fetchGoogleDriveQuota,
   getSavedGoogleDriveUrl,
-  isDataUrlImage,
+  isDataUrlMedia,
   registerFirebaseAppCheckTokenProvider,
   registerFirebaseIdTokenProvider,
   saveAutoBackupToGoogleDrive,
   setSavedGoogleDriveSecret,
   setSavedGoogleDriveUrl,
-  uploadImageToGoogleDrive
+  uploadMediaToGoogleDrive
 } from './googleDriveService';
 import {
   decodeProtectedUrl,
@@ -549,7 +549,7 @@ class RealtimeSyncService {
         for (const [sys, list] of Object.entries(chats)) {
           lightChats[sys] = list.map((m) => ({
             ...m,
-            screenshots: (m.screenshots || []).filter((s) => !isDataUrlImage(s))
+            screenshots: (m.screenshots || []).filter((s) => !isDataUrlMedia(s))
           }));
         }
         localStorage.setItem(CHATS_LOCAL_STORAGE_KEY, JSON.stringify(lightChats));
@@ -658,13 +658,13 @@ class RealtimeSyncService {
           const nextScreenshots: string[] = [];
           for (let i = 0; i < msg.screenshots.length; i++) {
             const sc = msg.screenshots[i];
-            if (isDataUrlImage(sc)) {
+            if (isDataUrlMedia(sc)) {
               const cached = this.uploadedChatDriveUrlCache.get(sc);
               if (cached) {
                 nextScreenshots.push(cached);
                 msgChanged = true;
               } else {
-                const uploadedUrl = await uploadImageToGoogleDrive(sc, {
+                const uploadedUrl = await uploadMediaToGoogleDrive(sc, {
                   system: msg.system,
                   testCaseId: 'צאט'
                 });
@@ -745,7 +745,7 @@ class RealtimeSyncService {
     this.sendTypingStatus(msg.system, msg.author, false);
 
     await this.publishSingleChatMessageToCloud(msg, true);
-    if (msg.screenshots && msg.screenshots.some((s) => isDataUrlImage(s)) && getSavedGoogleDriveUrl()) {
+    if (msg.screenshots && msg.screenshots.some((s) => isDataUrlMedia(s)) && getSavedGoogleDriveUrl()) {
       this.offloadChatImagesToGoogleDriveInBackground();
     }
     return msg;
@@ -1000,10 +1000,10 @@ class RealtimeSyncService {
           ...payload,
           issues: (payload.issues || []).map((iss) => ({
             ...iss,
-            screenshots: (iss.screenshots || []).filter((s) => !isDataUrlImage(s)),
+            screenshots: (iss.screenshots || []).filter((s) => !isDataUrlMedia(s)),
             comments: (iss.comments || []).map((c) => ({
               ...c,
-              screenshot: c.screenshot && !isDataUrlImage(c.screenshot) ? c.screenshot : undefined
+              screenshot: c.screenshot && !isDataUrlMedia(c.screenshot) ? c.screenshot : undefined
             }))
           }))
         };
@@ -5117,8 +5117,8 @@ class RealtimeSyncService {
       for (const iss of snapshotIssues) {
         for (let i = 0; i < (iss.screenshots || []).length; i++) {
           const sc = iss.screenshots[i];
-          if (isDataUrlImage(sc) && !this.uploadedDriveUrlCache.has(sc)) {
-            const uploadedUrl = await uploadImageToGoogleDrive(sc, {
+          if (isDataUrlMedia(sc) && !this.uploadedDriveUrlCache.has(sc)) {
+            const uploadedUrl = await uploadMediaToGoogleDrive(sc, {
               system: iss.system,
               testCaseId: `${iss.testCaseId}_${i + 1}`
             });
@@ -5132,10 +5132,10 @@ class RealtimeSyncService {
         for (const c of iss.comments || []) {
           if (
             c.screenshot &&
-            isDataUrlImage(c.screenshot) &&
+            isDataUrlMedia(c.screenshot) &&
             !this.uploadedDriveUrlCache.has(c.screenshot)
           ) {
-            const uploadedCommentUrl = await uploadImageToGoogleDrive(c.screenshot, {
+            const uploadedCommentUrl = await uploadMediaToGoogleDrive(c.screenshot, {
               system: iss.system,
               testCaseId: `${iss.testCaseId}_הערה`
             });

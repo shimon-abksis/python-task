@@ -46,6 +46,8 @@ import {
   processScreenshotFile
 } from '../utils/imageUtils';
 import { sanitizeImageUrl } from '../utils/securityUtils';
+import { getMediaInfo } from '../utils/mediaUtils';
+import { MediaThumbnail } from './MediaThumbnail';
 import { envStorageKey } from '../utils/appEnv';
 import { pruneSelectionToVisible } from '../utils/bulkActionsUtils';
 
@@ -898,8 +900,10 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
                 !lastComment.author.startsWith(currentUserName);
 
               const validShots = (issue.screenshots || [])
-                .map((raw, idx) => ({ raw, safe: sanitizeImageUrl(raw), idx }))
-                .filter((item): item is { raw: string; safe: string; idx: number } => Boolean(item.safe));
+                .map((raw, idx) => ({ raw, info: getMediaInfo(raw), idx }))
+                .filter((item): item is { raw: string; info: NonNullable<ReturnType<typeof getMediaInfo>>; idx: number } =>
+                  Boolean(item.info)
+                );
 
               const hasDescription = Boolean(issue.description && issue.description.trim().length > 0);
               const isRowSelected = selectedIdSet.has(issue.id);
@@ -1000,20 +1004,31 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
                                       `תסריט #${issue.testCaseId} - ${issue.subject}`
                                     )
                                   }
-                                  className={`relative group/thumb ${sc.compactThumbBox} bg-slate-900 border border-slate-200 dark:border-slate-700 overflow-hidden flex items-center justify-center cursor-zoom-in p-0.5 hover:border-blue-500 transition-colors`}
-                                  title="לחץ להגדלה במסך מלא + זום"
-                                  aria-label={`הגדל צילום מסך ${shot.idx + 1}`}
+                                  className={`relative group/thumb ${sc.compactThumbBox} bg-slate-900 border border-slate-200 dark:border-slate-700 overflow-hidden flex items-center justify-center ${
+                                    shot.info.isVideo ? 'cursor-pointer' : 'cursor-zoom-in'
+                                  } p-0.5 hover:border-blue-500 transition-colors`}
+                                  title={
+                                    shot.info.isVideo
+                                      ? 'לחץ לניגון סרטון במסך מלא'
+                                      : 'לחץ להגדלה במסך מלא + זום'
+                                  }
+                                  aria-label={
+                                    shot.info.isVideo
+                                      ? `נגן סרטון ${shot.idx + 1}`
+                                      : `הגדל צילום מסך ${shot.idx + 1}`
+                                  }
                                 >
-                                  <img
-                                    src={shot.safe}
-                                    alt=""
-                                    loading="lazy"
-                                    decoding="async"
-                                    className="max-w-full max-h-full object-contain"
+                                  <MediaThumbnail
+                                    src={shot.raw}
+                                    compact
+                                    showBadge={false}
+                                    className="w-full h-full"
                                   />
-                                  <span className="absolute inset-0 bg-slate-900/45 opacity-0 group-hover/thumb:opacity-100 flex items-center justify-center transition-opacity">
-                                    <Maximize2 className="w-3 h-3 text-white" aria-hidden="true" />
-                                  </span>
+                                  {!shot.info.isVideo && (
+                                    <span className="absolute inset-0 bg-slate-900/45 opacity-0 group-hover/thumb:opacity-100 flex items-center justify-center transition-opacity">
+                                      <Maximize2 className="w-3 h-3 text-white" aria-hidden="true" />
+                                    </span>
+                                  )}
                                 </button>
                               ))}
                               {validShots.length > 2 && (
@@ -1053,20 +1068,31 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
                                     `תסריט #${issue.testCaseId} - ${issue.subject}`
                                   )
                                 }
-                                className={`relative group/thumb ${sc.thumbBox} bg-slate-900 border border-slate-200 dark:border-slate-700 overflow-hidden flex items-center justify-center cursor-zoom-in p-0.5 hover:border-blue-500 transition-colors shrink-0`}
-                                title="לחץ להגדלה במסך מלא + זום"
-                                aria-label={`הגדל צילום מסך ${shot.idx + 1}`}
+                                className={`relative group/thumb ${sc.thumbBox} bg-slate-900 border border-slate-200 dark:border-slate-700 overflow-hidden flex items-center justify-center ${
+                                  shot.info.isVideo ? 'cursor-pointer' : 'cursor-zoom-in'
+                                } p-0.5 hover:border-blue-500 transition-colors shrink-0`}
+                                title={
+                                  shot.info.isVideo
+                                    ? 'לחץ לניגון סרטון במסך מלא'
+                                    : 'לחץ להגדלה במסך מלא + זום'
+                                }
+                                aria-label={
+                                  shot.info.isVideo
+                                    ? `נגן סרטון ${shot.idx + 1}`
+                                    : `הגדל צילום מסך ${shot.idx + 1}`
+                                }
                               >
-                                <img
-                                  src={shot.safe}
-                                  alt=""
-                                  loading="lazy"
-                                  decoding="async"
-                                  className="max-w-full max-h-full object-contain"
+                                <MediaThumbnail
+                                  src={shot.raw}
+                                  compact
+                                  showBadge={false}
+                                  className="w-full h-full"
                                 />
-                                <span className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover/thumb:opacity-100 flex items-center justify-center transition-opacity">
-                                  <Maximize2 className={`${sc.smallIcon} text-white`} aria-hidden="true" />
-                                </span>
+                                {!shot.info.isVideo && (
+                                  <span className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover/thumb:opacity-100 flex items-center justify-center transition-opacity">
+                                    <Maximize2 className={`${sc.smallIcon} text-white`} aria-hidden="true" />
+                                  </span>
+                                )}
                               </button>
                             ))}
                             {validShots.length > 2 && (
@@ -1326,17 +1352,16 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
                                           onOpenLightbox(
                                             [c.screenshot!],
                                             0,
-                                            `צילום מסך בהערה של ${c.author}`
+                                            `מדיה מצורפת בהערה של ${c.author}`
                                           )
                                         }
-                                        className="self-start mt-1 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-900 max-w-[160px] max-h-24 p-0.5 cursor-zoom-in"
+                                        className="self-start mt-1 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-900 w-36 h-24 p-0.5 cursor-pointer group/thumb"
                                       >
-                                        <img
-                                          src={sanitizeImageUrl(c.screenshot)!}
-                                          alt="צילום בהערה"
-                                          loading="lazy"
-                                          decoding="async"
-                                          className="max-h-22 w-auto object-contain rounded"
+                                        <MediaThumbnail
+                                          src={c.screenshot}
+                                          alt="מדיה בהערה"
+                                          compact
+                                          className="w-full h-full rounded"
                                         />
                                       </button>
                                     )}
@@ -1458,8 +1483,16 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
         const vSev = viewingIssue.severity || 'בינונית';
         const vSevStyle = SEVERITY_CONFIG[vSev] || SEVERITY_CONFIG['בינונית'];
         const validScreenshots = (viewingIssue.screenshots || [])
-          .map((raw) => ({ raw, safe: sanitizeImageUrl(raw) }))
-          .filter((item): item is { raw: string; safe: string } => Boolean(item.safe));
+          .map((raw, origIdx) => ({ raw, info: getMediaInfo(raw), origIdx }))
+          .filter(
+            (
+              item
+            ): item is {
+              raw: string;
+              info: NonNullable<ReturnType<typeof getMediaInfo>>;
+              origIdx: number;
+            } => Boolean(item.info)
+          );
 
         return (
           <div
@@ -1584,38 +1617,49 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
                   </div>
                 </div>
 
-                {/* Screenshots Preview Grid (if present) */}
+                {/* Screenshots & Video Preview Grid (if present) */}
                 {validScreenshots.length > 0 && (
                   <div className="space-y-2">
                     <div className="text-xs font-extrabold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                       <ImageIcon className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                      <span>צילומי מסך ({validScreenshots.length})</span>
+                      <span>
+                        {validScreenshots.some((s) => s.info.isVideo)
+                          ? `מדיה וצילומי מסך (${validScreenshots.length})`
+                          : `צילומי מסך (${validScreenshots.length})`}
+                      </span>
                     </div>
                     <div className="flex flex-wrap gap-2">
-                      {validScreenshots.map((img, idx) => (
+                      {validScreenshots.map((item, idx) => (
                         <button
-                          key={idx}
+                          key={item.origIdx}
                           type="button"
                           onClick={() =>
                             onOpenLightbox(
                               viewingIssue.screenshots,
-                              idx,
+                              item.origIdx,
                               `תסריט #${viewingIssue.testCaseId} - ${viewingIssue.subject}`
                             )
                           }
-                          className="relative group/vthumb w-24 h-20 rounded-xl bg-slate-900 border border-slate-200 dark:border-slate-700 overflow-hidden flex items-center justify-center cursor-zoom-in p-1 hover:border-indigo-500 transition"
-                          title="לחץ להגדלה במסך מלא"
+                          className={`relative group/vthumb w-28 h-20 rounded-xl bg-slate-900 border border-slate-200 dark:border-slate-700 overflow-hidden flex items-center justify-center ${
+                            item.info.isVideo ? 'cursor-pointer' : 'cursor-zoom-in'
+                          } p-1 hover:border-indigo-500 transition`}
+                          title={
+                            item.info.isVideo
+                              ? 'לחץ לניגון סרטון במסך מלא'
+                              : 'לחץ להגדלה במסך מלא'
+                          }
                         >
-                          <img
-                            src={img.safe}
-                            alt={`צילום מסך ${idx + 1}`}
-                            loading="lazy"
-                            decoding="async"
-                            className="max-w-full max-h-full object-contain"
+                          <MediaThumbnail
+                            src={item.raw}
+                            alt={item.info.isVideo ? `סרטון ${idx + 1}` : `צילום מסך ${idx + 1}`}
+                            compact
+                            className="w-full h-full rounded-lg"
                           />
-                          <span className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover/vthumb:opacity-100 flex items-center justify-center transition">
-                            <Maximize2 className="w-4 h-4 text-white" />
-                          </span>
+                          {!item.info.isVideo && (
+                            <span className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover/vthumb:opacity-100 flex items-center justify-center transition">
+                              <Maximize2 className="w-4 h-4 text-white" />
+                            </span>
+                          )}
                         </button>
                       ))}
                     </div>

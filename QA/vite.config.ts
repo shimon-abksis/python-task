@@ -238,8 +238,9 @@ function productionCspPlugin(): Plugin {
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com data:",
     "img-src 'self' data: blob: https://drive.google.com https://*.googleusercontent.com https://firebasestorage.googleapis.com https://www.gstatic.com",
+    "media-src 'self' data: blob: https://drive.google.com https://*.googleusercontent.com https://firebasestorage.googleapis.com",
     "connect-src 'self' https://script.google.com https://script.googleusercontent.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebasedatabase.app wss://*.firebasedatabase.app https://firestore.googleapis.com https://*.googleapis.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/",
-    "frame-src https://www.google.com/recaptcha/ https://recaptcha.google.com",
+    "frame-src https://www.google.com/recaptcha/ https://recaptcha.google.com https://drive.google.com",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'"
