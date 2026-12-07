@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   BarChart3,
@@ -69,41 +69,46 @@ export interface AppSidebarProps {
 /**
  * סמל מוקטן עגול ואלגנטי עבור ראש חלון הצד הצף
  */
-const SidebarBrandIcon: React.FC = () => (
-  <span className="relative w-9 h-9 rounded-full bg-gradient-to-br from-blue-600 via-indigo-600 to-sky-500 p-[2px] shadow-[0_6px_16px_-4px_rgba(37,99,235,0.45)] flex items-center justify-center shrink-0">
-    <span className="w-full h-full rounded-full bg-slate-950/95 flex items-center justify-center">
-      <svg
-        viewBox="0 0 64 64"
-        className="w-5 h-5"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        aria-hidden="true"
-      >
-        <defs>
-          <linearGradient id="tzvSideShieldGrad" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#3B82F6" />
-            <stop offset="55%" stopColor="#6366F1" />
-            <stop offset="100%" stopColor="#38BDF8" />
-          </linearGradient>
-        </defs>
-        <path
-          d="M32 5L10 14V30.5C10 45.2 19.3 56 32 60C44.7 56 54 45.2 54 30.5V14L32 5Z"
-          fill="url(#tzvSideShieldGrad)"
-          fillOpacity="0.22"
-          stroke="url(#tzvSideShieldGrad)"
-          strokeWidth="3.2"
-        />
-        <path
-          d="M21.5 32L28.5 39L43.5 23"
-          stroke="#E0F2FE"
-          strokeWidth="5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
+const SidebarBrandIcon: React.FC = () => {
+  const uniqueId = useId().replace(/:/g, '');
+  const shieldGradId = `tzvSideShieldGrad-${uniqueId}`;
+
+  return (
+    <span className="relative w-9 h-9 rounded-full bg-gradient-to-br from-blue-600 via-indigo-600 to-sky-500 p-[2px] shadow-[0_6px_16px_-4px_rgba(37,99,235,0.45)] flex items-center justify-center shrink-0">
+      <span className="w-full h-full rounded-full bg-slate-950/95 flex items-center justify-center">
+        <svg
+          viewBox="0 0 64 64"
+          className="w-5 h-5"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient id={shieldGradId} x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#3B82F6" />
+              <stop offset="55%" stopColor="#6366F1" />
+              <stop offset="100%" stopColor="#38BDF8" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M32 5L10 14V30.5C10 45.2 19.3 56 32 60C44.7 56 54 45.2 54 30.5V14L32 5Z"
+            fill={`url(#${shieldGradId})`}
+            fillOpacity="0.28"
+            stroke={`url(#${shieldGradId})`}
+            strokeWidth="3.2"
+          />
+          <path
+            d="M21.5 32L28.5 39L43.5 23"
+            stroke="#E0F2FE"
+            strokeWidth="5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </span>
     </span>
-  </span>
-);
+  );
+};
 
 export const AppSidebar: React.FC<AppSidebarProps> = ({
   isDesktopOpen,

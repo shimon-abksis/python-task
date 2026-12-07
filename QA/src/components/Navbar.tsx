@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   Check,
@@ -29,47 +29,53 @@ export interface NavbarProps {
 /**
  * סמל יחידתי מלוטש וקומפקטי עבור "צב מן"
  */
-const TzavManEmblem: React.FC = () => (
-  <div className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-slate-950 p-0.5 shadow-sm border border-blue-400/30 flex items-center justify-center overflow-hidden shrink-0">
-    <svg
-      viewBox="0 0 64 64"
-      className="w-full h-full"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id="tzvShieldGrad" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#1D4ED8" />
-          <stop offset="55%" stopColor="#2563EB" />
-          <stop offset="100%" stopColor="#06B6D4" />
-        </linearGradient>
-        <linearGradient id="tzvInnerWing" x1="14" y1="12" x2="50" y2="52" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#E0F2FE" stopOpacity="0.96" />
-          <stop offset="100%" stopColor="#67E8F9" stopOpacity="0.9" />
-        </linearGradient>
-      </defs>
-      <path
-        d="M32 4L9 13.5V30.5C9 45.8 18.8 56.9 32 61C45.2 56.9 55 45.8 55 30.5V13.5L32 4Z"
-        fill="url(#tzvShieldGrad)"
-        stroke="#93C5FD"
-        strokeWidth="1.5"
-      />
-      <path
-        d="M32 9L14 16.5V30.2C14 42.4 21.6 51.5 32 55.2C42.4 51.5 50 42.4 50 30.2V16.5L32 9Z"
-        fill="#0B1220"
-        fillOpacity="0.84"
-      />
-      <path
-        d="M21.5 31.5L28.5 38.5L43.5 22.5"
-        stroke="url(#tzvInnerWing)"
-        strokeWidth="4.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  </div>
-);
+const TzavManEmblem: React.FC = () => {
+  const uniqueId = useId().replace(/:/g, '');
+  const shieldGradId = `tzvShieldGrad-${uniqueId}`;
+  const innerWingGradId = `tzvInnerWing-${uniqueId}`;
+
+  return (
+    <div className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-slate-950 p-0.5 shadow-sm border border-blue-400/30 flex items-center justify-center overflow-hidden shrink-0">
+      <svg
+        viewBox="0 0 64 64"
+        className="w-full h-full"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id={shieldGradId} x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#1D4ED8" />
+            <stop offset="55%" stopColor="#2563EB" />
+            <stop offset="100%" stopColor="#06B6D4" />
+          </linearGradient>
+          <linearGradient id={innerWingGradId} x1="14" y1="12" x2="50" y2="52" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#E0F2FE" stopOpacity="0.96" />
+            <stop offset="100%" stopColor="#67E8F9" stopOpacity="0.9" />
+          </linearGradient>
+        </defs>
+        <path
+          d="M32 4L9 13.5V30.5C9 45.8 18.8 56.9 32 61C45.2 56.9 55 45.8 55 30.5V13.5L32 4Z"
+          fill={`url(#${shieldGradId})`}
+          stroke="#93C5FD"
+          strokeWidth="1.5"
+        />
+        <path
+          d="M32 9L14 16.5V30.2C14 42.4 21.6 51.5 32 55.2C42.4 51.5 50 42.4 50 30.2V16.5L32 9Z"
+          fill="#0B1220"
+          fillOpacity="0.84"
+        />
+        <path
+          d="M21.5 31.5L28.5 38.5L43.5 22.5"
+          stroke={`url(#${innerWingGradId})`}
+          strokeWidth="4.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </div>
+  );
+};
 
 export const Navbar: React.FC<NavbarProps> = ({
   systems,
