@@ -409,24 +409,34 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           </nav>
         )}
 
-        {/* PROJECTS-style Section: "המערכות שלי" (Rounded Cards + Bounded max-h-[190px] Scroll) */}
+        {/* PROJECTS-style Section: "המערכות שלי" (Matches Tools row typography + prominent circular chevron) */}
         <section aria-label="המערכות שלי" className="space-y-1.5">
           <button
             type="button"
             onClick={() => setIsSystemsOpen((prev) => !prev)}
             aria-expanded={effectiveSystemsOpen}
-            className="w-full flex items-center justify-between gap-2 px-2 py-1 rounded-lg text-[11px] font-extrabold text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition-colors cursor-pointer"
+            className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-white/85 dark:hover:bg-slate-800/80 border border-transparent hover:border-slate-200/70 dark:hover:border-slate-700/60 transition-all cursor-pointer"
           >
-            <span className="flex items-center gap-1.5 min-w-0">
-              <Layers className="w-3.5 h-3.5 text-blue-600 dark:text-sky-400 shrink-0" aria-hidden="true" />
-              <span className="truncate">המערכות שלי ({systems.length})</span>
+            <span className="flex items-center gap-2.5 min-w-0">
+              <span className="w-7 h-7 rounded-lg bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+                <Layers className="w-4 h-4" aria-hidden="true" />
+              </span>
+              <span className="truncate">המערכות שלי</span>
             </span>
-            <ChevronDown
-              className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-200 ${
-                effectiveSystemsOpen ? 'rotate-180' : ''
-              }`}
-              aria-hidden="true"
-            />
+
+            <span className="flex items-center gap-1.5 shrink-0">
+              <span className="px-1.5 py-0.5 rounded-md bg-slate-100/90 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-mono font-bold tabular-nums">
+                {systems.length}
+              </span>
+              <span className="w-6 h-6 rounded-full bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-sky-400 border border-blue-200/70 dark:border-blue-500/30 flex items-center justify-center shrink-0">
+                <ChevronDown
+                  className={`w-3.5 h-3.5 stroke-[2.5] transition-transform duration-200 ${
+                    effectiveSystemsOpen ? 'rotate-180' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </span>
+            </span>
           </button>
 
           {effectiveSystemsOpen && (
