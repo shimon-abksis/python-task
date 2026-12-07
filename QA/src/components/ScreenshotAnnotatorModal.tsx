@@ -29,10 +29,10 @@ const COLORS = [
 ];
 
 const TOOLS: { id: ToolType; label: string; icon: React.ReactNode }[] = [
+  { id: 'pen', label: 'טוש', icon: <PenTool className="w-4 h-4" /> },
   { id: 'arrow', label: 'חץ', icon: <MoveUpRight className="w-4 h-4" /> },
   { id: 'rect', label: 'מסגרת', icon: <Square className="w-4 h-4" /> },
   { id: 'circle', label: 'עיגול', icon: <Circle className="w-4 h-4" /> },
-  { id: 'pen', label: 'טוש', icon: <PenTool className="w-4 h-4" /> },
   { id: 'blur', label: 'השחרה', icon: <EyeOff className="w-4 h-4" /> }
 ];
 
@@ -42,7 +42,7 @@ export const ScreenshotAnnotatorModal: React.FC<ScreenshotAnnotatorModalProps> =
   onCancel
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [tool, setTool] = useState<ToolType>('arrow');
+  const [tool, setTool] = useState<ToolType>('pen');
   const [color, setColor] = useState<string>('#ef4444');
   const [history, setHistory] = useState<ImageData[]>([]);
   const [isDrawing, setIsDrawing] = useState(false);
