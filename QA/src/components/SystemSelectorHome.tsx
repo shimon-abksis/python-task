@@ -7,6 +7,7 @@ import {
   FolderPlus,
   Layers,
   MessageCircle,
+  Plus,
   ShieldCheck,
   SlidersHorizontal
 } from 'lucide-react';
@@ -345,6 +346,26 @@ export const SystemSelectorHome: React.FC<SystemSelectorHomeProps> = ({
             </article>
           );
         })}
+
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={handleAddNewSystemClick}
+            className="group min-h-[210px] rounded-[22px] border-2 border-dashed border-slate-300/90 dark:border-slate-700/80 hover:border-blue-500 dark:hover:border-sky-400 bg-white/50 dark:bg-slate-900/45 hover:bg-blue-50/60 dark:hover:bg-sky-950/30 backdrop-blur-sm p-6 flex flex-col items-center justify-center text-center gap-3 transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          >
+            <span className="w-12 h-12 rounded-2xl bg-white dark:bg-slate-800/90 group-hover:bg-blue-600 dark:group-hover:bg-sky-500 border border-slate-200/90 dark:border-slate-700 group-hover:border-transparent text-blue-600 dark:text-sky-400 group-hover:text-white dark:group-hover:text-slate-950 shadow-xs flex items-center justify-center transition-all group-hover:scale-105">
+              <Plus className="w-6 h-6 stroke-[2.5]" aria-hidden="true" />
+            </span>
+            <div className="space-y-1">
+              <div className="text-sm sm:text-[15px] font-black text-slate-800 dark:text-slate-100 group-hover:text-blue-700 dark:group-hover:text-sky-300 transition-colors">
+                הוספת מערכת חדשה
+              </div>
+              <div className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                הגדרת סביבת בדיקות ייעודית נוספת
+              </div>
+            </div>
+          </button>
+        )}
 
         {!isLoadingCloud && systems.length === 0 && (
           <div className="col-span-full tzv-glass-card rounded-[22px] border border-slate-200/80 dark:border-slate-700/60 p-8 text-center space-y-2">
