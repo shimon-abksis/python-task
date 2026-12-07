@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useCallback, useEffect, useState, useRef } from 'react';
 import {
   X,
   ZoomIn,
@@ -9,9 +9,11 @@ import {
   ChevronRight,
   ChevronLeft,
   Maximize2,
+  Maximize,
+  Minimize,
   Move,
-  ExternalLink,
-  Film
+  Film,
+  Loader2
 } from 'lucide-react';
 import { getMediaInfo, sanitizeMediaUrl } from '../utils/mediaUtils';
 import { useModalUx } from '../utils/modalViewportAndBack';
@@ -37,17 +39,43 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
   const [rotation, setRotation] = useState(0);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
+  const [streamAttemptIndex, setStreamAttemptIndex] = useState(0);
+  const [videoLoading, setVideoLoading] = useState(false);
+  const [isPlayerFullscreen, setIsPlayerFullscreen] = useState(false);
+
   const dragStartRef = useRef({ x: 0, y: 0 });
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const playerContainerRef = useRef<HTMLDivElement | null>(null);
+  const videoElRef = useRef<HTMLVideoElement | null>(null);
 
   const currentInfo = getMediaInfo(images[currentIndex]);
   const currentSrc = currentInfo?.safeUrl || '';
   const isVideo = Boolean(currentInfo?.isVideo);
-  const isDriveVideo = currentInfo?.kind === 'drive-video';
+  const isCloudVideo = currentInfo?.kind === 'drive-video';
   const isDirectVideo = currentInfo?.kind === 'direct-video';
   const isGif = Boolean(currentInfo?.isGif);
 
-  useModalUx(true, onClose);
+  const directStreamCandidates = currentInfo?.directStreamUrls || [];
+  const activeDirectStreamUrl =
+    isCloudVideo && streamAttemptIndex < directStreamCandidates.length
+      ? directStreamCandidates[streamAttemptIndex]
+      : null;
+  const useDirectVideoPlayer = isDirectVideo || Boolean(activeDirectStreamUrl);
+  const useIframeFallback = isCloudVideo && !activeDirectStreamUrl;
+
+  const safeClose = useCallback(() => {
+    if (
+      typeof document !== 'undefined' &&
+      document.fullscreenElement &&
+      playerContainerRef.current &&
+      document.fullscreenElement === playerContainerRef.current
+    ) {
+      document.exitFullscreen?.().catch(() => {});
+    }
+    onClose();
+  }, [onClose]);
+
+  useModalUx(true, safeClose);
 
   const resetTransform = () => {
     setScale(1);
@@ -57,7 +85,40 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
 
   useEffect(() => {
     resetTransform();
-  }, [currentIndex]);
+    setStreamAttemptIndex(0);
+    setVideoLoading(isVideo);
+  }, [currentIndex, isVideo]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const handleFsChange = () => {
+      const container = playerContainerRef.current;
+      setIsPlayerFullscreen(Boolean(container && document.fullscreenElement === container));
+    };
+    document.addEventListener('fullscreenchange', handleFsChange);
+    return () => document.removeEventListener('fullscreenchange', handleFsChange);
+  }, []);
+
+  const handleTogglePlayerFullscreen = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    const container = playerContainerRef.current;
+    if (!container) return;
+
+    if (document.fullscreenElement === container) {
+      document.exitFullscreen?.().catch(() => {});
+      return;
+    }
+
+    if (typeof container.requestFullscreen === 'function') {
+      container.requestFullscreen().catch(() => {
+        const videoEl = videoElRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+        videoEl?.webkitEnterFullscreen?.();
+      });
+    } else {
+      const videoEl = videoElRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+      videoEl?.webkitEnterFullscreen?.();
+    }
+  }, []);
 
   const goPrev = () => {
     if (images.length <= 1) return;
@@ -85,8 +146,16 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-      if (!isVideo) {
+      if (e.key === 'Escape') {
+        safeClose();
+        return;
+      }
+      if (isVideo) {
+        if (e.code === 'KeyF' || e.key === 'f' || e.key === 'F') {
+          e.preventDefault();
+          handleTogglePlayerFullscreen();
+        }
+      } else {
         if (e.key === '+' || e.key === '=') handleZoomIn();
         if (e.key === '-') handleZoomOut();
         if (e.key === '0') resetTransform();
@@ -101,7 +170,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [images.length, isVideo, onClose]);
+  }, [images.length, isVideo, safeClose, handleTogglePlayerFullscreen]);
 
   const handleWheel = (e: React.WheelEvent) => {
     if (isVideo) return;
@@ -165,7 +234,6 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
     const dy = t.clientY - touchStartRef.current.y;
     touchStartRef.current = null;
 
-    // Horizontal swipe navigation (RTL: swipe left -> next, swipe right -> prev)
     if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.35) {
       if (dx < 0) goNext();
       else goPrev();
@@ -173,13 +241,13 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
   };
 
   const handleDownload = () => {
-    const safeUrl = sanitizeMediaUrl(currentSrc);
+    const safeUrl = sanitizeMediaUrl(activeDirectStreamUrl || currentSrc);
     if (!safeUrl) return;
     const link = document.createElement('a');
     link.href = safeUrl;
     link.rel = 'noopener noreferrer';
     let ext = 'png';
-    if (isDirectVideo) {
+    if (isVideo) {
       if (/video\/mp4|\.mp4/i.test(safeUrl)) ext = 'mp4';
       else if (/video\/quicktime|\.mov/i.test(safeUrl)) ext = 'mov';
       else ext = 'webm';
@@ -193,6 +261,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
   if (!currentInfo || !currentSrc) return null;
 
   const itemTypeLabel = isVideo ? 'סרטון' : isGif ? 'GIF' : 'תמונה';
+  const directVideoSrc = isDirectVideo ? currentSrc : activeDirectStreamUrl || '';
 
   return (
     <div
@@ -291,18 +360,20 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
             </>
           ) : (
             <>
-              {isDriveVideo && currentInfo.externalDriveUrl && (
-                <a
-                  href={currentInfo.externalDriveUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600/35 hover:bg-indigo-600/55 border border-indigo-400/40 text-indigo-100 text-xs font-bold transition cursor-pointer"
-                  title="פתח סרטון במסך מלא ב-Google Drive"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>פתח ב-Drive</span>
-                </a>
-              )}
+              {/* In-App Fullscreen Control (keeps team strictly inside Tzav-Man) */}
+              <button
+                type="button"
+                onClick={handleTogglePlayerFullscreen}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600/35 hover:bg-indigo-600/55 border border-indigo-400/40 text-indigo-100 text-xs font-bold transition cursor-pointer"
+                title={isPlayerFullscreen ? 'צא ממסך מלא (F)' : 'פתח סרטון במסך מלא (F)'}
+              >
+                {isPlayerFullscreen ? (
+                  <Minimize className="w-3.5 h-3.5" />
+                ) : (
+                  <Maximize className="w-3.5 h-3.5" />
+                )}
+                <span>{isPlayerFullscreen ? 'צא ממסך מלא' : 'מסך מלא'}</span>
+              </button>
 
               {isDirectVideo && (
                 <button
@@ -322,7 +393,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={safeClose}
             className="p-2 rounded-lg bg-red-500/20 hover:bg-red-500/40 text-red-300 border border-red-500/30 transition cursor-pointer"
             title="סגור (Esc)"
           >
@@ -352,7 +423,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
         onTouchEnd={handleTouchEnd}
         onClick={(e) => {
           if (e.target === e.currentTarget && (isVideo || scale === 1)) {
-            onClose();
+            safeClose();
           }
         }}
       >
@@ -385,31 +456,83 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
           </>
         )}
 
-        {isDriveVideo ? (
+        {isVideo ? (
           <div
+            ref={playerContainerRef}
             onClick={(e) => e.stopPropagation()}
-            className="w-[min(90vw,1040px)] aspect-video max-h-[78vh] rounded-2xl overflow-hidden bg-black border border-slate-700/80 shadow-2xl"
+            className={`relative flex items-center justify-center bg-black overflow-hidden shadow-2xl ${
+              isPlayerFullscreen
+                ? 'w-screen h-screen rounded-none border-0'
+                : 'w-[min(92vw,1120px)] aspect-video max-h-[80vh] rounded-2xl border border-slate-700/80'
+            }`}
           >
-            <iframe
-              key={currentSrc}
-              src={currentSrc}
-              title={title || `סרטון ${currentIndex + 1}`}
-              className="w-full h-full border-0 bg-black"
-              allow="autoplay; fullscreen"
-              allowFullScreen
-              referrerPolicy="strict-origin-when-cross-origin"
-            />
+            {/* Clean Loading Indicator instead of blank black frame */}
+            {videoLoading && (
+              <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-slate-950/80 backdrop-blur-xs text-white">
+                <Loader2 className="w-9 h-9 animate-spin text-sky-400" />
+                <span className="text-xs sm:text-sm font-bold text-slate-200">
+                  טוען סרטון באיכות מלאה...
+                </span>
+              </div>
+            )}
+
+            {useDirectVideoPlayer && directVideoSrc ? (
+              <video
+                ref={videoElRef}
+                key={directVideoSrc}
+                src={directVideoSrc}
+                controls
+                playsInline
+                autoPlay
+                preload="auto"
+                onLoadedData={() => setVideoLoading(false)}
+                onCanPlay={() => setVideoLoading(false)}
+                onError={() => {
+                  if (isCloudVideo) {
+                    // Silently fall back to next direct stream candidate or embedded iframe
+                    setVideoLoading(true);
+                    setStreamAttemptIndex((prev) => prev + 1);
+                  } else {
+                    setVideoLoading(false);
+                  }
+                }}
+                className="w-full h-full object-contain bg-black"
+              />
+            ) : useIframeFallback ? (
+              <>
+                <iframe
+                  key={currentSrc}
+                  src={currentSrc}
+                  title={title || `סרטון ${currentIndex + 1}`}
+                  onLoad={() => setVideoLoading(false)}
+                  className="w-full h-full border-0 bg-black"
+                  allow="autoplay; fullscreen"
+                  allowFullScreen
+                  referrerPolicy="strict-origin-when-cross-origin"
+                />
+                {/* Aesthetic corner shield covering top-right external pop-out icon in embedded player */}
+                <div
+                  aria-hidden="true"
+                  className="absolute top-0 right-0 z-20 w-16 h-14 bg-slate-950/95 border-b border-l border-slate-800/80 rounded-bl-xl flex items-center justify-center pointer-events-auto cursor-default"
+                >
+                  <Film className="w-4 h-4 text-slate-500" />
+                </div>
+              </>
+            ) : null}
+
+            {/* Floating Exit Fullscreen Button while player container is fullscreen */}
+            {isPlayerFullscreen && (
+              <button
+                type="button"
+                onClick={handleTogglePlayerFullscreen}
+                className="absolute top-3 left-3 z-30 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/85 hover:bg-slate-800 text-white border border-slate-700 text-xs font-bold shadow-lg cursor-pointer transition"
+                title="צא ממסך מלא (Esc / F)"
+              >
+                <Minimize className="w-4 h-4" />
+                <span>צא ממסך מלא</span>
+              </button>
+            )}
           </div>
-        ) : isDirectVideo ? (
-          <video
-            key={currentSrc}
-            src={currentSrc}
-            controls
-            playsInline
-            autoPlay
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-[82vh] max-w-[90vw] rounded-2xl shadow-2xl bg-black border border-slate-700/80"
-          />
         ) : (
           <img
             src={currentSrc}

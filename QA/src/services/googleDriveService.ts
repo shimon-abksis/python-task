@@ -53,6 +53,11 @@ export interface GoogleDriveUploadResult {
   error?: string;
 }
 
+export interface GoogleDriveUploadProgress {
+  percent: number;
+  phase: 'uploading' | 'processing';
+}
+
 export interface GoogleDriveMediaUploadOutcome {
   ok: boolean;
   url: string;
@@ -640,17 +645,77 @@ export function resolveUploadedDriveMediaUrl(
   return { safeUrl, fileId, thumbnailUrl: safeUrl || undefined };
 }
 
+function postTextWithUploadProgress(
+  url: string,
+  bodyStr: string,
+  onProgress?: (progress: GoogleDriveUploadProgress) => void
+): Promise<{ ok: boolean; status: number; text: string }> {
+  if (typeof XMLHttpRequest === 'undefined') {
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: bodyStr,
+      redirect: 'follow'
+    }).then(async (res) => ({
+      ok: res.ok,
+      status: res.status,
+      text: await res.text()
+    }));
+  }
+
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url, true);
+    xhr.setRequestHeader('Content-Type', 'text/plain;charset=utf-8');
+
+    if (xhr.upload && onProgress) {
+      xhr.upload.onprogress = (ev: ProgressEvent) => {
+        if (ev.lengthComputable && ev.total > 0) {
+          const rawPct = Math.round((ev.loaded / ev.total) * 95);
+          const percent = Math.max(1, Math.min(95, rawPct));
+          onProgress({
+            percent,
+            phase: percent >= 95 ? 'processing' : 'uploading'
+          });
+        }
+      };
+      xhr.upload.onload = () => {
+        onProgress({ percent: 96, phase: 'processing' });
+      };
+    }
+
+    xhr.onload = () => {
+      onProgress?.({ percent: 100, phase: 'processing' });
+      resolve({
+        ok: xhr.status >= 200 && xhr.status < 300,
+        status: xhr.status,
+        text: xhr.responseText || ''
+      });
+    };
+
+    xhr.onerror = () => reject(new Error('שגיאת תקשורת בעת העלאת הקובץ'));
+    xhr.onabort = () => reject(new Error('ההעלאה בוטלה'));
+    xhr.ontimeout = () => reject(new Error('חלף הזמן המותר להעלאת הקובץ'));
+    xhr.send(bodyStr);
+  });
+}
+
 /**
- * מעלה מדיה בודדת (תמונה, GIF מונפש או סרטון קצר ב-Base64) ל-Google Drive
- * ומחזיר פירוט תוצאה (שימושי להצגת סטטוס/שגיאת העלאה ברורה בטופס).
+ * מעלה מדיה בודדת (תמונה, GIF מונפש או סרטון קצר ב-Base64) לענן
+ * עם תמיכה במעקב התקדמות אמיתי (XMLHttpRequest + xhr.upload.onprogress) ושלב עיבוד.
  */
 export async function uploadMediaToGoogleDriveDetailed(
   dataUrl: string,
-  meta?: { system?: string; testCaseId?: string; label?: string }
+  meta?: {
+    system?: string;
+    testCaseId?: string;
+    label?: string;
+    onProgress?: (progress: GoogleDriveUploadProgress) => void;
+  }
 ): Promise<GoogleDriveMediaUploadOutcome> {
   const scriptUrl = getSavedGoogleDriveUrl();
   if (!scriptUrl) {
-    return { ok: false, url: dataUrl, usedDrive: false, error: 'Google Drive אינו מחובר' };
+    return { ok: false, url: dataUrl, usedDrive: false, error: 'אחסון הענן אינו מוגדר כרגע' };
   }
   if (!isInlineDataUrlMedia(dataUrl)) {
     return { ok: true, url: dataUrl, usedDrive: false };
@@ -671,23 +736,24 @@ export async function uploadMediaToGoogleDriveDetailed(
       fileName,
       mediaType: inputKind
     });
-    const res = await fetch(scriptUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(reqBody),
-      redirect: 'follow'
-    });
+
+    meta?.onProgress?.({ percent: 2, phase: 'uploading' });
+    const res = await postTextWithUploadProgress(
+      scriptUrl,
+      JSON.stringify(reqBody),
+      meta?.onProgress
+    );
 
     if (!res.ok) {
       return {
         ok: false,
         url: payloadDataUrl,
         usedDrive: false,
-        error: `שגיאת שרת Google Drive (${res.status})`
+        error: `שגיאת שרת אחסון (${res.status})`
       };
     }
 
-    const json = (await res.json()) as GoogleDriveUploadResult;
+    const json = JSON.parse(res.text || '{}') as GoogleDriveUploadResult;
     if (json && json.ok) {
       const resolved = resolveUploadedDriveMediaUrl(json, inputKind);
       if (resolved.safeUrl) {
@@ -705,14 +771,14 @@ export async function uploadMediaToGoogleDriveDetailed(
       ok: false,
       url: payloadDataUrl,
       usedDrive: false,
-      error: json?.error || 'לא התקבל קישור תקין מ-Google Drive'
+      error: json?.error || 'לא התקבל קישור תקין משרת האחסון'
     };
   } catch (err: any) {
     return {
       ok: false,
       url: payloadDataUrl,
       usedDrive: false,
-      error: err?.message || 'שגיאת תקשורת מול Google Drive'
+      error: err?.message || 'שגיאת תקשורת בעת העלאת הקובץ'
     };
   }
 }

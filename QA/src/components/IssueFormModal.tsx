@@ -161,9 +161,14 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
   const [clipboardHint, setClipboardHint] = useState<string | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
-  const [mediaUploadStatus, setMediaUploadStatus] = useState<string | null>(null);
+  const [mediaUploadProgress, setMediaUploadProgress] = useState<{
+    kind: 'image' | 'gif' | 'video';
+    percent: number;
+    phase: 'preparing' | 'uploading' | 'processing';
+  } | null>(null);
   const [isRecordingScreen, setIsRecordingScreen] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const isUploadingMedia = Boolean(mediaUploadProgress);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -274,7 +279,7 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
     setClipboardHint(null);
     setMediaError(null);
 
-    const hasGoogleDrive = Boolean(getSavedGoogleDriveUrl());
+    const hasCloudStorage = Boolean(getSavedGoogleDriveUrl());
     const addedItems: string[] = [];
     let addedVideoCount = 0;
     let addedGifCount = 0;
@@ -283,18 +288,22 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
     try {
       for (const file of files) {
         try {
-          setMediaUploadStatus('מעבד קובץ מדיה...');
-          const { dataUrl, kind } = await processMediaFile(file, { hasGoogleDrive });
+          const guessKind: 'image' | 'gif' | 'video' = file.type.startsWith('video/')
+            ? 'video'
+            : file.type === 'image/gif'
+            ? 'gif'
+            : 'image';
+          setMediaUploadProgress({ kind: guessKind, percent: 0, phase: 'preparing' });
+          const { dataUrl, kind } = await processMediaFile(file, { hasGoogleDrive: hasCloudStorage });
 
-          if ((kind === 'video' || kind === 'gif') && hasGoogleDrive) {
-            setMediaUploadStatus(
-              kind === 'video'
-                ? 'מעלה סרטון ל-Google Drive...'
-                : 'מעלה GIF מונפש ל-Google Drive...'
-            );
+          if ((kind === 'video' || kind === 'gif') && hasCloudStorage) {
+            setMediaUploadProgress({ kind, percent: 2, phase: 'uploading' });
             const outcome = await uploadMediaToGoogleDriveDetailed(dataUrl, {
               system: system || 'כללי',
-              testCaseId: testCaseId || 'חדש'
+              testCaseId: testCaseId || 'חדש',
+              onProgress: ({ percent, phase }) => {
+                setMediaUploadProgress({ kind, percent, phase });
+              }
             });
             if (outcome.ok && outcome.url) {
               addedItems.push(outcome.url);
@@ -305,11 +314,11 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
               if (kind === 'video') addedVideoCount++;
               else addedGifCount++;
               setClipboardHint(
-                'ההעלאה ל-Google Drive נכשלה זמנית — הקובץ צורף מקומית ויסונכרן ברקע.'
+                'ההעלאה לענן נכשלה זמנית — הקובץ צורף מקומית ויסונכרן ברקע.'
               );
             } else {
               errors.push(
-                `העלאת ${kind === 'video' ? 'הסרטון' : 'קובץ ה-GIF'} ל-Google Drive נכשלה (${outcome.error || 'שגיאת חיבור'}). נסה שוב.`
+                `העלאת ${kind === 'video' ? 'הסרטון' : 'קובץ ה-GIF'} נכשלה (${outcome.error || 'שגיאת חיבור'}). נסה שוב.`
               );
             }
           } else {
@@ -322,15 +331,13 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
         }
       }
     } finally {
-      setMediaUploadStatus(null);
+      setMediaUploadProgress(null);
     }
 
     if (addedItems.length > 0) {
       setScreenshots((prev) => [...prev, ...addedItems]);
       if (addedVideoCount > 0 && addedItems.length === addedVideoCount) {
-        flashMediaNotice(
-          hasGoogleDrive ? 'הסרטון הועלה ל-Google Drive בהצלחה!' : 'הסרטון צורף בהצלחה!'
-        );
+        flashMediaNotice('הסרטון צורף בהצלחה!');
       } else if (addedGifCount > 0 && addedItems.length === addedGifCount) {
         flashMediaNotice('GIF מונפש צורף בהצלחה!');
       } else {
@@ -381,7 +388,7 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
   };
 
   const startScreenRecording = async () => {
-    if (!supportsScreenRecording || isRecordingScreen || Boolean(mediaUploadStatus)) return;
+    if (!supportsScreenRecording || isRecordingScreen || isUploadingMedia) return;
     setMediaError(null);
     setClipboardHint(null);
     recordingCancelledRef.current = false;
@@ -389,7 +396,7 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
 
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: 24, max: 30 } },
+        video: { frameRate: { ideal: 30, max: 30 } },
         audio: false
       });
 
@@ -411,7 +418,7 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
         }) || '';
 
       const recorderOptions: MediaRecorderOptions = {
-        videoBitsPerSecond: 1_500_000,
+        videoBitsPerSecond: 7_500_000,
         ...(chosenMimeType ? { mimeType: chosenMimeType } : {})
       };
 
@@ -1075,7 +1082,7 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     <button
                       type="button"
-                      disabled={Boolean(mediaUploadStatus)}
+                      disabled={isUploadingMedia}
                       onClick={handleDirectClipboardButtonClick}
                       className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold shadow-sm transition cursor-pointer"
                     >
@@ -1085,7 +1092,7 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
 
                     <button
                       type="button"
-                      disabled={Boolean(mediaUploadStatus)}
+                      disabled={isUploadingMedia}
                       onClick={() => fileInputRef.current?.click()}
                       className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-bold transition cursor-pointer"
                     >
@@ -1096,7 +1103,7 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
                     {supportsScreenRecording && (
                       <button
                         type="button"
-                        disabled={Boolean(mediaUploadStatus)}
+                        disabled={isUploadingMedia}
                         onClick={startScreenRecording}
                         className="hidden sm:flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/60 disabled:opacity-50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/80 text-xs font-bold transition cursor-pointer"
                         title={`הקלט קליפ מסך קצר עד ${MAX_SCREEN_RECORDING_SECONDS} שניות וצרף ישירות לתקלה`}
@@ -1108,12 +1115,45 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
                   </div>
                 )}
 
-                {mediaUploadStatus && (
-                  <div className="inline-flex items-center gap-2 text-xs font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 px-3.5 py-2 rounded-xl border border-indigo-200 dark:border-indigo-800">
-                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                    <span>{mediaUploadStatus}</span>
-                  </div>
-                )}
+                {mediaUploadProgress && (() => {
+                  const mediaNoun =
+                    mediaUploadProgress.kind === 'video'
+                      ? 'סרטון'
+                      : mediaUploadProgress.kind === 'gif'
+                      ? 'GIF'
+                      : 'תמונה';
+                  const statusLabel =
+                    mediaUploadProgress.phase === 'preparing'
+                      ? `מכין ${mediaNoun}...`
+                      : mediaUploadProgress.phase === 'processing' || mediaUploadProgress.percent >= 95
+                      ? `מעבד ושומר ${mediaNoun}...`
+                      : `מעלה ${mediaNoun}... ${mediaUploadProgress.percent}%`;
+                  const barPct =
+                    mediaUploadProgress.phase === 'preparing'
+                      ? 8
+                      : Math.max(4, Math.min(100, mediaUploadProgress.percent));
+                  return (
+                    <div className="w-full max-w-md rounded-xl bg-indigo-50/90 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 px-3.5 py-2.5 space-y-2 shadow-2xs">
+                      <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-indigo-800 dark:text-indigo-200">
+                        <span className="inline-flex items-center gap-2">
+                          <Loader2 className="w-4 h-4 animate-spin shrink-0 text-indigo-600 dark:text-sky-400" />
+                          <span>{statusLabel}</span>
+                        </span>
+                        <span className="font-mono tabular-nums text-[11px] text-indigo-700 dark:text-sky-300">
+                          {mediaUploadProgress.phase === 'preparing' ? '…' : `${barPct}%`}
+                        </span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-indigo-200/70 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          style={{ width: `${barPct}%` }}
+                          className={`h-full rounded-full bg-gradient-to-l from-sky-500 to-indigo-600 transition-all duration-200 ${
+                            mediaUploadProgress.phase === 'processing' ? 'animate-pulse' : ''
+                          }`}
+                        />
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {mediaError && (
                   <div className="flex items-start gap-2 text-right text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-800 max-w-lg">
@@ -1130,7 +1170,7 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
                 )}
 
                 <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  נתמך: תמונות, GIF מונפש וסרטוני MP4 / WebM / MOV (עד 15MB עם Google Drive או עד 2MB מקומית) • לתמונות ניתן ללחוץ "סמן על התמונה"
+                  נתמך: תמונות, GIF מונפש וסרטוני MP4 / WebM / MOV • לתמונות ניתן ללחוץ "סמן על התמונה"
                 </div>
               </div>
             </div>
@@ -1220,7 +1260,7 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
                 !testCaseId.trim() ||
                 !subject.trim() ||
                 !description.trim() ||
-                Boolean(mediaUploadStatus) ||
+                isUploadingMedia ||
                 isRecordingScreen
               }
               className={`flex items-center gap-1.5 sm:gap-2 px-4 sm:px-6 py-2.5 rounded-xl text-white text-xs sm:text-sm font-bold shadow-md transition whitespace-nowrap ${
@@ -1228,7 +1268,7 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
                 !testCaseId.trim() ||
                 !subject.trim() ||
                 !description.trim() ||
-                Boolean(mediaUploadStatus) ||
+                isUploadingMedia ||
                 isRecordingScreen
                   ? 'bg-slate-400 dark:bg-slate-700 cursor-not-allowed opacity-60 shadow-none'
                   : 'bg-indigo-600 hover:bg-indigo-700 shadow-indigo-600/20 cursor-pointer'

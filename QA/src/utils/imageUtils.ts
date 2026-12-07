@@ -88,7 +88,7 @@ export async function processScreenshotFile(file: File | Blob): Promise<string> 
 
 /**
  * עיבוד מאובטח לקובץ מדיה (תמונה רגילה, GIF מונפש, או סרטון קצר MP4/WebM/MOV)
- * כולל אכיפת מגבלות משקל לפי חיבור Google Drive ושמירת אנימציית GIF.
+ * כולל אכיפת מגבלות משקל לפי חיבור אחסון הענן ושמירת אנימציית GIF ללא הורדת איכות לווידאו.
  */
 export async function processMediaFile(
   file: File | Blob,

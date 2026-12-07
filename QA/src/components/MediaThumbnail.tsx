@@ -13,8 +13,8 @@ interface MediaThumbnailProps {
 }
 
 /**
- * רכיב תצוגה מקדימה אחיד ומאובטח לתמונות, GIF מונפש וסרטונים (Google Drive / קליפ ישיר).
- * עבור וידאו מציג thumbnail או פריים ראשון + כפתור Play בולט ו-fallback אלגנטי אם Drive עדיין מעבד תצוגה מקדימה.
+ * רכיב תצוגה מקדימה אחיד ומאובטח לתמונות, GIF מונפש וסרטונים (אחסון ענן / קליפ ישיר).
+ * עבור וידאו מציג thumbnail או פריים ראשון + כפתור Play בולט ו-fallback אלגנטי בזמן עיבוד תצוגה מקדימה.
  */
 export const MediaThumbnail: React.FC<MediaThumbnailProps> = ({
   src,

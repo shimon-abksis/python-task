@@ -3,9 +3,9 @@
  * שומרת על תאימות מלאה אחורה עם issue.screenshots: string[] וחוסמת SVG / javascript: / דומיינים לא מורשים.
  */
 
-export const MAX_VIDEO_DRIVE_BYTES = 15 * 1024 * 1024; // 15MB כש-Google Drive מחובר
-export const MAX_GIF_DRIVE_BYTES = 10 * 1024 * 1024; // 10MB ל-GIF כש-Google Drive מחובר
-export const MAX_INLINE_MEDIA_BYTES = 2 * 1024 * 1024; // 2MB fallback מקומי ללא Google Drive
+export const MAX_VIDEO_DRIVE_BYTES = 25 * 1024 * 1024; // 25MB להעלאה באיכות מקורית לענן
+export const MAX_GIF_DRIVE_BYTES = 10 * 1024 * 1024; // 10MB ל-GIF בענן
+export const MAX_INLINE_MEDIA_BYTES = 2 * 1024 * 1024; // 2MB fallback מקומי
 export const MAX_SCREEN_RECORDING_SECONDS = 30;
 
 export const MEDIA_FILE_ACCEPT =
@@ -13,6 +13,7 @@ export const MEDIA_FILE_ACCEPT =
 
 export const ALLOWED_MEDIA_HOST_SUFFIXES = [
   'drive.google.com',
+  'drive.usercontent.google.com',
   'googleusercontent.com',
   'firebasestorage.googleapis.com'
 ] as const;
@@ -39,6 +40,7 @@ export interface MediaInfo {
   isImage: boolean;
   safeUrl: string;
   thumbnailUrl?: string;
+  directStreamUrls?: string[];
   externalDriveUrl?: string;
   driveFileId?: string;
 }
@@ -74,13 +76,13 @@ export function extractGoogleDriveFileId(rawUrl: string): string | null {
     if (parsed.protocol !== 'https:') return null;
     const host = parsed.hostname.toLowerCase();
 
-    if (host === 'drive.google.com') {
+    if (host === 'drive.google.com' || host === 'drive.usercontent.google.com') {
       // /file/d/<fileId>/preview | /view | /edit
       const fileMatch = parsed.pathname.match(/^\/file\/d\/([A-Za-z0-9_-]{10,120})(?:\/|$)/);
       if (fileMatch && isValidDriveFileId(fileMatch[1])) {
         return fileMatch[1];
       }
-      // /thumbnail?id=<fileId> | /uc?id=<fileId> | /open?id=<fileId>
+      // /thumbnail?id=<fileId> | /uc?id=<fileId> | /download?id=<fileId> | /open?id=<fileId>
       const idParam = parsed.searchParams.get('id');
       if (idParam && isValidDriveFileId(idParam)) {
         return idParam.trim();
@@ -123,6 +125,20 @@ export function buildDriveGifUrl(fileId: string): string | null {
   const clean = typeof fileId === 'string' ? fileId.trim() : '';
   if (!isValidDriveFileId(clean)) return null;
   return `https://lh3.googleusercontent.com/d/${clean}#gif`;
+}
+
+/**
+ * בונה כתובות הזרמה ישירה של קובץ הווידאו המקורי (איכות מלאה 100% ללא המרת 360p)
+ * לשימוש בנגן <video> המובנה של המערכת, עם fallback אוטומטי ל-iframe במקרה שגיאה.
+ */
+export function buildDriveDirectVideoStreamUrls(fileId: string): string[] {
+  const clean = typeof fileId === 'string' ? fileId.trim() : '';
+  if (!isValidDriveFileId(clean)) return [];
+  const candidates = [
+    `https://drive.usercontent.google.com/download?id=${clean}&export=download`,
+    `https://drive.google.com/uc?export=download&id=${clean}`
+  ];
+  return candidates.filter((u) => Boolean(sanitizeMediaUrl(u)));
 }
 
 /**
@@ -262,6 +278,7 @@ export function getMediaInfo(rawUrl: unknown): MediaInfo | null {
           isImage: false,
           safeUrl: buildDriveVideoPreviewUrl(fileId) || safeUrl,
           thumbnailUrl: buildDriveThumbnailUrl(fileId, 800) || undefined,
+          directStreamUrls: buildDriveDirectVideoStreamUrls(fileId),
           externalDriveUrl: buildDriveExternalViewUrl(fileId) || undefined,
           driveFileId: fileId
         };
@@ -400,7 +417,7 @@ export function validateMediaFile(
       if (size > MAX_VIDEO_DRIVE_BYTES) {
         return {
           ok: false,
-          error: `קובץ הווידאו גדול מדי (${formatFileSizeMb(size)}MB). המגבלה המרבית להעלאה ל-Google Drive היא 15MB.`
+          error: `קובץ הווידאו גדול מדי (${formatFileSizeMb(size)}MB). המגבלה המרבית להעלאת סרטון היא 25MB.`
         };
       }
       return { ok: true, kind: 'video' };
@@ -409,7 +426,7 @@ export function validateMediaFile(
     if (size > MAX_INLINE_MEDIA_BYTES) {
       return {
         ok: false,
-        error: `קובץ הווידאו (${formatFileSizeMb(size)}MB) חורג ממגבלת 2MB ללא חיבור Google Drive. חבר את Google Drive בכלי הניהול כדי לצרף סרטונים עד 15MB.`
+        error: `קובץ הווידאו (${formatFileSizeMb(size)}MB) חורג ממגבלת 2MB הזמינה כרגע. יש לפנות למנהל המערכת לחיבור אחסון הענן להעלאת סרטונים עד 25MB.`
       };
     }
     return { ok: true, kind: 'video' };
@@ -429,7 +446,7 @@ export function validateMediaFile(
     if (size > MAX_INLINE_MEDIA_BYTES) {
       return {
         ok: false,
-        error: `קובץ ה-GIF (${formatFileSizeMb(size)}MB) חורג ממגבלת 2MB ללא חיבור Google Drive. חבר את Google Drive בכלי הניהול כדי לצרף קבצי GIF וסרטונים גדולים יותר.`
+        error: `קובץ ה-GIF (${formatFileSizeMb(size)}MB) חורג ממגבלת 2MB הזמינה כרגע. יש לפנות למנהל המערכת לחיבור אחסון הענן להעלאת קבצים גדולים יותר.`
       };
     }
     return { ok: true, kind: 'gif' };
