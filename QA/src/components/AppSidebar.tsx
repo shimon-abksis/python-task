@@ -937,13 +937,13 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       className="flex flex-col items-center h-full py-3.5 px-2 text-slate-900 dark:text-slate-100 select-none"
       dir="rtl"
     >
-      {/* Brand Mini Emblem */}
+      {/* Brand Mini Emblem — clicking in collapsed Icon-Rail expands the sidebar */}
       <button
         type="button"
-        onClick={() => onSelectSystem('HOME')}
+        onClick={onExpandDesktop}
         className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 hover:scale-105 active:scale-95 transition-transform cursor-pointer shrink-0"
-        title="צב מן — דף הבית"
-        aria-label="צב מן — דף הבית"
+        title="פתח חלון צד"
+        aria-label="פתח חלון צד"
       >
         <SidebarBrandIcon />
       </button>
