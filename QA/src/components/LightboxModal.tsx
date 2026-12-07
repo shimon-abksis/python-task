@@ -13,6 +13,7 @@ import {
   Minimize,
   Move,
   Film,
+  Image as ImageIcon,
   Loader2
 } from 'lucide-react';
 import { getMediaInfo, sanitizeMediaUrl } from '../utils/mediaUtils';
@@ -317,7 +318,6 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
 
   if (!currentInfo || !currentSrc) return null;
 
-  const itemTypeLabel = isVideo ? 'סרטון' : isGif ? 'GIF' : 'תמונה';
   const directVideoSrc = isDirectVideo
     ? inlineBlobUrl || currentSrc
     : activeDirectStreamUrl || '';
@@ -331,10 +331,14 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
       {/* Top Toolbar */}
       <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-3 bg-slate-900/90 border-b border-slate-800 text-white z-20 shrink-0">
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/20 border border-indigo-400/30 text-indigo-300 text-xs font-semibold shrink-0">
-            {isVideo && <Film className="w-3.5 h-3.5 text-sky-400" />}
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/20 border border-indigo-400/30 text-indigo-300 text-xs font-semibold shrink-0 tabular-nums">
+            {isVideo ? (
+              <Film className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+            ) : (
+              <ImageIcon className="w-3.5 h-3.5 text-indigo-300" aria-hidden="true" />
+            )}
             <span>
-              {itemTypeLabel} {currentIndex + 1} מתוך {images.length}
+              {currentIndex + 1} מתוך {images.length}
             </span>
           </span>
           {title && (
@@ -463,7 +467,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
 
       {/* Main Media Stage */}
       <div
-        className={`relative flex-1 flex items-center justify-center overflow-hidden p-3 sm:p-6 ${
+        className={`relative flex-1 flex items-center justify-center overflow-hidden p-1.5 sm:p-6 ${
           isVideo
             ? 'cursor-default'
             : scale > 1
@@ -494,11 +498,11 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
                 e.stopPropagation();
                 goPrev();
               }}
-              className="absolute right-3 sm:right-4 z-20 p-2.5 sm:p-3 rounded-full bg-slate-900/85 hover:bg-indigo-600 text-white border border-slate-700 shadow-xl transition cursor-pointer"
+              className="absolute right-1.5 sm:right-4 top-1/2 -translate-y-1/2 z-20 p-1.5 sm:p-3 rounded-full bg-slate-900/65 sm:bg-slate-900/85 hover:bg-indigo-600 text-white/90 hover:text-white border border-white/15 sm:border-slate-700 shadow-lg transition cursor-pointer"
               title="פריט קודם"
               aria-label="פריט קודם"
             >
-              <ChevronRight className="w-5 h-5 sm:w-6 sm:h-6" />
+              <ChevronRight className="w-4 h-4 sm:w-6 sm:h-6" />
             </button>
             <button
               type="button"
@@ -506,11 +510,11 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
                 e.stopPropagation();
                 goNext();
               }}
-              className="absolute left-3 sm:left-4 z-20 p-2.5 sm:p-3 rounded-full bg-slate-900/85 hover:bg-indigo-600 text-white border border-slate-700 shadow-xl transition cursor-pointer"
+              className="absolute left-1.5 sm:left-4 top-1/2 -translate-y-1/2 z-20 p-1.5 sm:p-3 rounded-full bg-slate-900/65 sm:bg-slate-900/85 hover:bg-indigo-600 text-white/90 hover:text-white border border-white/15 sm:border-slate-700 shadow-lg transition cursor-pointer"
               title="פריט הבא"
               aria-label="פריט הבא"
             >
-              <ChevronLeft className="w-5 h-5 sm:w-6 sm:h-6" />
+              <ChevronLeft className="w-4 h-4 sm:w-6 sm:h-6" />
             </button>
           </>
         )}
@@ -522,7 +526,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
             className={`relative flex items-center justify-center bg-black overflow-hidden shadow-2xl ${
               isPlayerFullscreen
                 ? 'w-screen h-screen rounded-none border-0'
-                : 'w-[min(92vw,1120px)] aspect-video max-h-[80vh] rounded-2xl border border-slate-700/80'
+                : 'w-[96vw] h-[72dvh] md:w-[min(92vw,1120px)] md:h-[min(78vh,680px)] rounded-2xl border border-slate-700/80'
             }`}
           >
             {/* Clean Loading Indicator instead of blank black frame */}
@@ -577,13 +581,11 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
                   allowFullScreen
                   referrerPolicy="strict-origin-when-cross-origin"
                 />
-                {/* Aesthetic corner shield covering top-right external pop-out icon in embedded player */}
+                {/* Compact corner shield covering top-right external pop-out icon in embedded player */}
                 <div
                   aria-hidden="true"
-                  className="absolute top-0 right-0 z-20 w-16 h-14 bg-slate-950/95 border-b border-l border-slate-800/80 rounded-bl-xl flex items-center justify-center pointer-events-auto cursor-default"
-                >
-                  <Film className="w-4 h-4 text-slate-500" />
-                </div>
+                  className="absolute top-0 right-0 z-20 w-11 h-11 bg-black/90 pointer-events-auto cursor-default"
+                />
               </>
             ) : null}
 
