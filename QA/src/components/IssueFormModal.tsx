@@ -14,7 +14,11 @@ import {
   Download,
   CheckCircle2,
   Plus,
-  RotateCcw
+  RotateCcw,
+  Video,
+  Square,
+  Film,
+  Loader2
 } from 'lucide-react';
 import {
   PLATFORMS,
@@ -29,15 +33,32 @@ import {
 } from '../types/std';
 import {
   extractImagesFromClipboardEvent,
-  processScreenshotFile,
+  processMediaFile,
   readImagesFromSystemClipboard
 } from '../utils/imageUtils';
+import {
+  formatFileSizeMb,
+  getMediaInfo,
+  isVideoFile,
+  isVideoUrl,
+  MAX_INLINE_MEDIA_BYTES,
+  MAX_SCREEN_RECORDING_SECONDS,
+  validateMediaFile
+} from '../utils/mediaUtils';
+import {
+  getSavedGoogleDriveUrl,
+  uploadMediaFileToGoogleDriveDetailed,
+  uploadMediaToGoogleDriveDetailed
+} from '../services/googleDriveService';
+import { saveMediaBlobToCache } from '../utils/idbStorage';
+import { MediaThumbnail } from './MediaThumbnail';
 import {
   downloadSampleCsvTemplate,
   parseCsvBufferToIssues
 } from '../utils/csvImportUtils';
 import { PlatformIcon } from './IssueCard';
 import { ScreenshotAnnotatorModal } from './ScreenshotAnnotatorModal';
+import { LightboxModal } from './LightboxModal';
 import { useModalUx } from '../utils/modalViewportAndBack';
 
 interface IssueFormModalProps {
@@ -141,12 +162,76 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
     editingIssue?.screenshots || []
   );
   const [annotatingIndex, setAnnotatingIndex] = useState<number | null>(null);
+  const [previewMediaIndex, setPreviewMediaIndex] = useState<number | null>(null);
   const [initialComment, setInitialComment] = useState('');
   const [isDraggingOver, setIsDraggingOver] = useState(false);
-  const [pasteNotice, setPasteNotice] = useState(false);
+  const [pasteNotice, setPasteNotice] = useState<string | null>(null);
   const [clipboardHint, setClipboardHint] = useState<string | null>(null);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [mediaUploadProgress, setMediaUploadProgress] = useState<{
+    kind: 'image' | 'gif' | 'video';
+    percent: number;
+    phase: 'preparing' | 'uploading' | 'processing';
+    loadedBytes?: number;
+    totalBytes?: number;
+  } | null>(null);
+  const [isRecordingScreen, setIsRecordingScreen] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const isUploadingMedia = Boolean(mediaUploadProgress);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+  const recordingTimerRef = useRef<number | null>(null);
+  const recordingCancelledRef = useRef<boolean>(false);
+
+  const supportsScreenRecording = useMemo(() => {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+    return (
+      typeof navigator.mediaDevices?.getDisplayMedia === 'function' &&
+      typeof MediaRecorder !== 'undefined'
+    );
+  }, []);
+
+  const flashMediaNotice = (label: string) => {
+    setPasteNotice(label);
+    window.setTimeout(() => {
+      setPasteNotice((prev) => (prev === label ? null : prev));
+    }, 3000);
+  };
+
+  const cleanupScreenRecordingResources = () => {
+    if (recordingTimerRef.current !== null) {
+      window.clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    if (screenStreamRef.current) {
+      screenStreamRef.current.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {
+          // ignore
+        }
+      });
+      screenStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+  };
+
+  useEffect(() => {
+    return () => {
+      recordingCancelledRef.current = true;
+      try {
+        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+          mediaRecorderRef.current.stop();
+        }
+      } catch {
+        // ignore
+      }
+      cleanupScreenRecordingResources();
+    };
+  }, []);
 
   // Sync screenshots if editingIssue was opened via global board Ctrl+V
   useEffect(() => {
@@ -161,9 +246,9 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
       const images = await extractImagesFromClipboardEvent(e);
       if (images.length > 0) {
         setClipboardHint(null);
+        setMediaError(null);
         setScreenshots((prev) => [...prev, ...images]);
-        setPasteNotice(true);
-        setTimeout(() => setPasteNotice(false), 2500);
+        flashMediaNotice('צילום מסך נוסף בהצלחה!');
       }
     };
 
@@ -173,12 +258,12 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
 
   const handleDirectClipboardButtonClick = async () => {
     setClipboardHint(null);
+    setMediaError(null);
     try {
       const images = await readImagesFromSystemClipboard();
       if (images.length > 0) {
         setScreenshots((prev) => [...prev, ...images]);
-        setPasteNotice(true);
-        setTimeout(() => setPasteNotice(false), 2500);
+        flashMediaNotice('צילום מסך נוסף בהצלחה!');
         return;
       }
     } catch {
@@ -187,7 +272,7 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
 
     // If on a phone or tablet: screenshots are saved as files in the phone's gallery!
     if (typeof window !== 'undefined' && window.innerWidth < 768) {
-      setClipboardHint('בטלפון צילום מסך נשמר בגלריה – פותח את תיקיית התמונות לבחירה מהירה...');
+      setClipboardHint('בטלפון צילום מסך נשמר בגלריה – פותח את תיקיית המדיה לבחירה מהירה...');
       setTimeout(() => {
         fileInputRef.current?.click();
       }, 350);
@@ -196,21 +281,141 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
     }
   };
 
+  const attachMediaFiles = async (rawFiles: FileList | File[]) => {
+    const files = Array.from(rawFiles || []);
+    if (files.length === 0) return;
+
+    setClipboardHint(null);
+    setMediaError(null);
+
+    const hasCloudStorage = Boolean(getSavedGoogleDriveUrl());
+    const addedItems: string[] = [];
+    let addedVideoCount = 0;
+    let addedGifCount = 0;
+    const errors: string[] = [];
+
+    try {
+      for (const file of files) {
+        try {
+          const guessKind: 'image' | 'gif' | 'video' = isVideoFile(file)
+            ? 'video'
+            : file.type === 'image/gif'
+            ? 'gif'
+            : 'image';
+
+          // For videos with cloud storage connected: validate & stream raw binary chunks directly (up to 150MB, zero Base64 bloat!)
+          if (guessKind === 'video' && hasCloudStorage) {
+            const validation = validateMediaFile(file, { hasGoogleDrive: true });
+            if (!validation.ok) {
+              throw new Error(validation.error);
+            }
+            setMediaUploadProgress({
+              kind: 'video',
+              percent: 1,
+              phase: 'uploading',
+              loadedBytes: 0,
+              totalBytes: file.size
+            });
+            const outcome = await uploadMediaFileToGoogleDriveDetailed(file, {
+              system: system || 'כללי',
+              testCaseId: testCaseId || 'חדש',
+              onProgress: ({ percent, phase, loadedBytes, totalBytes }) => {
+                setMediaUploadProgress({
+                  kind: 'video',
+                  percent,
+                  phase,
+                  loadedBytes,
+                  totalBytes: totalBytes ?? file.size
+                });
+              }
+            });
+            if (outcome.ok && outcome.url) {
+              if (outcome.fileId) {
+                // Save original video Blob into IndexedDB cache immediately -> 0ms full-quality playback!
+                void saveMediaBlobToCache(outcome.fileId, file, file.type || 'video/mp4');
+              }
+              addedItems.push(outcome.url);
+              addedVideoCount++;
+            } else if (file.size <= MAX_INLINE_MEDIA_BYTES) {
+              const { dataUrl } = await processMediaFile(file, { hasGoogleDrive: false });
+              addedItems.push(dataUrl);
+              addedVideoCount++;
+              setClipboardHint(
+                'ההעלאה לענן נכשלה זמנית — הקובץ צורף מקומית ויסונכרן ברקע.'
+              );
+            } else {
+              errors.push(
+                `העלאת הסרטון נכשלה (${outcome.error || 'שגיאת חיבור'}). נסה שוב.`
+              );
+            }
+            continue;
+          }
+
+          setMediaUploadProgress({ kind: guessKind, percent: 0, phase: 'preparing' });
+          const { dataUrl, kind } = await processMediaFile(file, { hasGoogleDrive: hasCloudStorage });
+
+          if ((kind === 'video' || kind === 'gif') && hasCloudStorage) {
+            setMediaUploadProgress({ kind, percent: 2, phase: 'uploading' });
+            const outcome = await uploadMediaToGoogleDriveDetailed(dataUrl, {
+              system: system || 'כללי',
+              testCaseId: testCaseId || 'חדש',
+              onProgress: ({ percent, phase }) => {
+                setMediaUploadProgress({ kind, percent, phase });
+              }
+            });
+            if (outcome.ok && outcome.url) {
+              if (kind === 'video' && outcome.fileId) {
+                // Save original video Blob into IndexedDB cache immediately -> 0ms full-quality playback!
+                void saveMediaBlobToCache(outcome.fileId, file, file.type || 'video/mp4');
+              }
+              addedItems.push(outcome.url);
+              if (kind === 'video') addedVideoCount++;
+              else addedGifCount++;
+            } else if (file.size <= MAX_INLINE_MEDIA_BYTES) {
+              addedItems.push(dataUrl);
+              if (kind === 'video') addedVideoCount++;
+              else addedGifCount++;
+              setClipboardHint(
+                'ההעלאה לענן נכשלה זמנית — הקובץ צורף מקומית ויסונכרן ברקע.'
+              );
+            } else {
+              errors.push(
+                `העלאת ${kind === 'video' ? 'הסרטון' : 'קובץ ה-GIF'} נכשלה (${outcome.error || 'שגיאת חיבור'}). נסה שוב.`
+              );
+            }
+          } else {
+            addedItems.push(dataUrl);
+            if (kind === 'video') addedVideoCount++;
+            else if (kind === 'gif') addedGifCount++;
+          }
+        } catch (err: any) {
+          errors.push(err?.message || 'שגיאה בעיבוד הקובץ שנבחר.');
+        }
+      }
+    } finally {
+      setMediaUploadProgress(null);
+    }
+
+    if (addedItems.length > 0) {
+      setScreenshots((prev) => [...prev, ...addedItems]);
+      if (addedVideoCount > 0 && addedItems.length === addedVideoCount) {
+        flashMediaNotice('הסרטון צורף בהצלחה!');
+      } else if (addedGifCount > 0 && addedItems.length === addedGifCount) {
+        flashMediaNotice('GIF מונפש צורף בהצלחה!');
+      } else {
+        flashMediaNotice('המדיה צורפה בהצלחה!');
+      }
+    }
+
+    if (errors.length > 0) {
+      setMediaError(errors[0]);
+    }
+  };
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
-    const processed: string[] = [];
-    for (let i = 0; i < files.length; i++) {
-      if (files[i].type.startsWith('image/')) {
-        processed.push(await processScreenshotFile(files[i]));
-      }
-    }
-    if (processed.length > 0) {
-      setClipboardHint(null);
-      setScreenshots((prev) => [...prev, ...processed]);
-      setPasteNotice(true);
-      setTimeout(() => setPasteNotice(false), 2500);
-    }
+    await attachMediaFiles(files);
     e.target.value = '';
   };
 
@@ -219,18 +424,127 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
     setIsDraggingOver(false);
     const files = e.dataTransfer.files;
     if (!files || files.length === 0) return;
+    await attachMediaFiles(files);
+  };
 
-    const processed: string[] = [];
-    for (let i = 0; i < files.length; i++) {
-      if (files[i].type.startsWith('image/')) {
-        processed.push(await processScreenshotFile(files[i]));
-      }
+  const stopScreenRecording = (discard = false) => {
+    recordingCancelledRef.current = discard;
+    if (recordingTimerRef.current !== null) {
+      window.clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
     }
-    if (processed.length > 0) {
-      setClipboardHint(null);
-      setScreenshots((prev) => [...prev, ...processed]);
-      setPasteNotice(true);
-      setTimeout(() => setPasteNotice(false), 2500);
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      try {
+        recorder.stop();
+      } catch {
+        cleanupScreenRecordingResources();
+        setIsRecordingScreen(false);
+        setRecordingSeconds(0);
+      }
+    } else {
+      cleanupScreenRecordingResources();
+      setIsRecordingScreen(false);
+      setRecordingSeconds(0);
+    }
+  };
+
+  const startScreenRecording = async () => {
+    if (!supportsScreenRecording || isRecordingScreen || isUploadingMedia) return;
+    setMediaError(null);
+    setClipboardHint(null);
+    recordingCancelledRef.current = false;
+    recordedChunksRef.current = [];
+
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 30, max: 30 } },
+        audio: false
+      });
+
+      screenStreamRef.current = stream;
+
+      const candidateMimeTypes = [
+        'video/webm;codecs=vp9',
+        'video/webm;codecs=vp8',
+        'video/webm',
+        'video/mp4'
+      ];
+      const chosenMimeType =
+        candidateMimeTypes.find((mt) => {
+          try {
+            return MediaRecorder.isTypeSupported(mt);
+          } catch {
+            return false;
+          }
+        }) || '';
+
+      const recorderOptions: MediaRecorderOptions = {
+        videoBitsPerSecond: 7_500_000,
+        ...(chosenMimeType ? { mimeType: chosenMimeType } : {})
+      };
+
+      const recorder = new MediaRecorder(stream, recorderOptions);
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev: BlobEvent) => {
+        if (ev.data && ev.data.size > 0) {
+          recordedChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const wasCancelled = recordingCancelledRef.current;
+        const chunks = [...recordedChunksRef.current];
+        recordedChunksRef.current = [];
+        const rawMime = (recorder.mimeType || chosenMimeType || 'video/webm').split(';')[0].trim();
+        const safeMime =
+          rawMime === 'video/mp4' || rawMime === 'video/quicktime' ? rawMime : 'video/webm';
+        const ext = safeMime === 'video/mp4' ? 'mp4' : safeMime === 'video/quicktime' ? 'mov' : 'webm';
+
+        cleanupScreenRecordingResources();
+        setIsRecordingScreen(false);
+        setRecordingSeconds(0);
+
+        if (wasCancelled || chunks.length === 0) return;
+
+        const blob = new Blob(chunks, { type: safeMime });
+        const recordedFile = new File([blob], `screen-recording-${Date.now()}.${ext}`, {
+          type: safeMime
+        });
+        void attachMediaFiles([recordedFile]);
+      };
+
+      // If user clicks browser's built-in "Stop sharing" banner, finish and attach cleanly
+      const videoTrack = stream.getVideoTracks()[0];
+      if (videoTrack) {
+        videoTrack.addEventListener('ended', () => {
+          if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+            stopScreenRecording(false);
+          }
+        });
+      }
+
+      recorder.start(250);
+      setIsRecordingScreen(true);
+      setRecordingSeconds(0);
+
+      let elapsed = 0;
+      recordingTimerRef.current = window.setInterval(() => {
+        elapsed += 1;
+        setRecordingSeconds(elapsed);
+        if (elapsed >= MAX_SCREEN_RECORDING_SECONDS) {
+          stopScreenRecording(false);
+        }
+      }, 1000);
+    } catch (err: any) {
+      cleanupScreenRecordingResources();
+      setIsRecordingScreen(false);
+      setRecordingSeconds(0);
+      const errName = String(err?.name || '');
+      if (errName !== 'NotAllowedError' && errName !== 'AbortError') {
+        setMediaError('לא ניתן להתחיל הקלטת מסך בדפדפן זה. ניתן להעלות קובץ וידאו ישירות מהמחשב.');
+      }
     }
   };
 
@@ -318,50 +632,66 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-xs modal-backdrop-safe overflow-hidden overscroll-none"
       dir="rtl"
     >
-      <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-2xl my-auto modal-card-safe flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-        {/* Modal Header */}
-        <div className="flex items-center justify-between gap-2 px-3.5 sm:px-6 py-3 sm:py-4 bg-slate-900 dark:bg-slate-950 text-white border-b border-slate-800 shrink-0">
-          <div>
-            <h2 className="text-base sm:text-lg font-extrabold">
-              {isEditing
-                ? `עריכת תקלה - תסריט #${editingIssue?.testCaseId}`
-                : activeMode === 'csv'
-                ? 'ייבוא תסריטי בדיקה מאקסל / CSV'
-                : 'דיווח תקלה חדשה'}
-            </h2>
-            <p className="text-xs text-slate-300 dark:text-slate-400 mt-0.5">
+      <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200/90 dark:border-slate-800 w-full max-w-2xl my-auto modal-card-safe flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+        {/* Modern Light / Dark-Glass Modal Header */}
+        <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 sm:py-4 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md text-slate-900 dark:text-white border-b border-slate-200/80 dark:border-slate-800 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-sm shadow-blue-600/20 shrink-0">
               {activeMode === 'csv' ? (
-                'העלה קובץ CSV מאקסל כדי להוסיף מספר תסריטי בדיקה או תקלות בבת אחת'
+                <FileSpreadsheet className="w-4 h-4" />
+              ) : (
+                <Sparkles className="w-4 h-4" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-lg font-black tracking-tight text-slate-900 dark:text-white truncate">
+                {isEditing
+                  ? `עריכת תקלה - תסריט #${editingIssue?.testCaseId}`
+                  : activeMode === 'csv'
+                  ? 'ייבוא תסריטי בדיקה מאקסל / CSV'
+                  : 'דיווח תקלה חדשה'}
+              </h2>
+              {activeMode === 'csv' ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                  העלה קובץ CSV מאקסל להוספת מספר תסריטי בדיקה בבת אחת
+                </p>
               ) : (
                 <>
-                  להדבקת צילום מסך לחץ{' '}
-                  <kbd className="px-1.5 py-0.5 rounded bg-slate-800 dark:bg-slate-800 text-indigo-300 font-mono">
-                    Ctrl + V
-                  </kbd>{' '}
-                  במקלדת או לחץ על כפתור "הדבק מהלוח" למטה
+                  <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    להדבקת צילום מסך לחץ{' '}
+                    <kbd className="px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-indigo-600 dark:text-sky-400 font-mono text-[11px]">
+                      Ctrl + V
+                    </kbd>{' '}
+                    במקלדת או צרף מדיה למטה
+                  </p>
+                  <p className="sm:hidden text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    מלא את פרטי התקלה וצרף צילום מסך או סרטון
+                  </p>
                 </>
               )}
-            </p>
+            </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+            className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white flex items-center justify-center transition cursor-pointer shrink-0"
+            aria-label="סגור"
+            title="סגור (Esc)"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Mode Tabs inside New Issue Modal: Single Issue vs Excel/CSV Import */}
         {canShowCsvImport && (
-          <div className="px-5 sm:px-6 pt-3.5 pb-2 bg-slate-50/80 dark:bg-slate-900/80 border-b border-slate-200/80 dark:border-slate-800 shrink-0">
-            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800">
+          <div className="px-4 sm:px-6 pt-3 pb-2.5 bg-slate-50/70 dark:bg-slate-950/40 border-b border-slate-200/75 dark:border-slate-800 shrink-0">
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-200/65 dark:bg-slate-800/90">
               <button
                 type="button"
                 onClick={() => setActiveMode('single')}
-                className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs sm:text-sm font-extrabold transition cursor-pointer ${
+                className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs sm:text-sm font-extrabold transition cursor-pointer ${
                   activeMode === 'single'
-                    ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs'
+                    ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-sky-300 shadow-xs'
                     : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
@@ -371,7 +701,7 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveMode('csv')}
-                className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs sm:text-sm font-extrabold transition cursor-pointer ${
+                className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs sm:text-sm font-extrabold transition cursor-pointer ${
                   activeMode === 'csv'
                     ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 shadow-xs'
                     : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -755,16 +1085,16 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
             />
           </div>
 
-          {/* Screenshot Paste (Ctrl+V / Direct Clipboard Button) & Drag-and-Drop Zone */}
+          {/* Screenshot / GIF / Video Paste, Upload, Drag-and-Drop & Screen Recorder Zone */}
           <div>
             <div className="flex items-center justify-between mb-1.5">
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
-                צילומי מסך והמחשות
+                צילומי מסך, GIF וסרטונים
               </label>
               {pasteNotice && (
                 <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-600 dark:text-emerald-400 animate-bounce">
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>צילום מסך נוסף בהצלחה!</span>
+                  <span>{pasteNotice}</span>
                 </span>
               )}
             </div>
@@ -780,43 +1110,144 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
               className={`border-2 border-dashed rounded-2xl p-4 text-center transition focus:outline-none focus:border-indigo-500 focus:bg-indigo-50/30 ${
                 isDraggingOver
                   ? 'border-indigo-600 bg-indigo-50/80 dark:bg-indigo-950/60'
+                  : isRecordingScreen
+                  ? 'border-rose-500 bg-rose-50/60 dark:bg-rose-950/30'
                   : 'border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40'
               }`}
             >
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/*"
+                accept="image/*,video/mp4,video/webm,video/quicktime"
                 multiple
                 onChange={handleFileChange}
                 className="hidden"
               />
 
               <div className="flex flex-col items-center justify-center gap-3">
-                <div className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200">
-                  הדבק צילום מסך ישירות מהלוח (<kbd className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-slate-100 font-mono text-xs">Ctrl + V</kbd>) או השתמש בכפתורים:
+                <div className="hidden sm:block text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200">
+                  הדבק צילום מסך מהלוח (<kbd className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-slate-100 font-mono text-xs">Ctrl + V</kbd>), גרור תמונה / GIF / וידאו או השתמש בכפתורים:
+                </div>
+                <div className="sm:hidden text-xs font-bold text-slate-800 dark:text-slate-200">
+                  צרף צילום מסך, GIF או סרטון מהגלריה:
                 </div>
 
-                {/* Two Distinct Action Buttons: 1) Paste from Clipboard, 2) Choose File */}
-                <div className="flex flex-wrap items-center justify-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={handleDirectClipboardButtonClick}
-                    className="flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition cursor-pointer"
-                  >
-                    <ClipboardPaste className="w-4 h-4" />
-                    <span>הדבק תמונה מהלוח (Clipboard)</span>
-                  </button>
+                {/* Live Screen Recording Banner */}
+                {isRecordingScreen ? (
+                  <div className="flex flex-wrap items-center justify-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-rose-600/10 dark:bg-rose-500/15 border border-rose-300 dark:border-rose-500/40">
+                    <span className="inline-flex items-center gap-2 text-xs font-extrabold text-rose-700 dark:text-rose-300">
+                      <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-pulse" />
+                      <span>מקליט מסך</span>
+                      <span className="font-mono tabular-nums px-2 py-0.5 rounded-md bg-rose-600 text-white text-[11px]">
+                        00:{String(recordingSeconds).padStart(2, '0')} / 00:{MAX_SCREEN_RECORDING_SECONDS}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => stopScreenRecording(false)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm transition cursor-pointer"
+                    >
+                      <Square className="w-3.5 h-3.5 fill-white" />
+                      <span>עצור וצרף</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => stopScreenRecording(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-700 text-xs font-bold transition cursor-pointer"
+                    >
+                      ביטול
+                    </button>
+                  </div>
+                ) : (
+                  /* Action Buttons: 1) Paste from Clipboard, 2) Choose Media File, 3) Record Screen (Desktop) */
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isUploadingMedia}
+                      onClick={handleDirectClipboardButtonClick}
+                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold shadow-sm transition cursor-pointer"
+                    >
+                      <ClipboardPaste className="w-4 h-4" />
+                      <span>הדבק מהלוח</span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="flex items-center gap-2 px-4 py-2 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-bold transition cursor-pointer"
-                  >
-                    <UploadCloud className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                    <span>בחר צילום מסך מהגלריה / מהנייד</span>
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      disabled={isUploadingMedia}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-bold transition cursor-pointer"
+                    >
+                      <UploadCloud className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                      <span>בחר תמונה / GIF / וידאו</span>
+                    </button>
+
+                    {supportsScreenRecording && (
+                      <button
+                        type="button"
+                        disabled={isUploadingMedia}
+                        onClick={startScreenRecording}
+                        className="hidden sm:flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/60 disabled:opacity-50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/80 text-xs font-bold transition cursor-pointer"
+                        title={`הקלט קליפ מסך קצר עד ${MAX_SCREEN_RECORDING_SECONDS} שניות וצרף ישירות לתקלה`}
+                      >
+                        <Video className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+                        <span>הקלט מסך</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {mediaUploadProgress && (() => {
+                  const mediaNoun =
+                    mediaUploadProgress.kind === 'video'
+                      ? 'סרטון'
+                      : mediaUploadProgress.kind === 'gif'
+                      ? 'GIF'
+                      : 'תמונה';
+                  const statusLabel =
+                    mediaUploadProgress.phase === 'preparing'
+                      ? `מכין ${mediaNoun}...`
+                      : mediaUploadProgress.phase === 'processing' || mediaUploadProgress.percent >= 95
+                      ? `מעבד ושומר ${mediaNoun}...`
+                      : `מעלה ${mediaNoun}... ${mediaUploadProgress.percent}%`;
+                  const barPct =
+                    mediaUploadProgress.phase === 'preparing'
+                      ? 8
+                      : Math.max(4, Math.min(100, mediaUploadProgress.percent));
+                  const sizeSuffix =
+                    mediaUploadProgress.totalBytes &&
+                    mediaUploadProgress.totalBytes >= 5 * 1024 * 1024 &&
+                    typeof mediaUploadProgress.loadedBytes === 'number'
+                      ? ` (${formatFileSizeMb(mediaUploadProgress.loadedBytes)}MB / ${formatFileSizeMb(mediaUploadProgress.totalBytes)}MB)`
+                      : '';
+                  return (
+                    <div className="w-full max-w-md rounded-xl bg-indigo-50/90 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 px-3.5 py-2.5 space-y-2 shadow-2xs">
+                      <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-indigo-800 dark:text-indigo-200">
+                        <span className="inline-flex items-center gap-2">
+                          <Loader2 className="w-4 h-4 animate-spin shrink-0 text-indigo-600 dark:text-sky-400" />
+                          <span>{statusLabel}{sizeSuffix}</span>
+                        </span>
+                        <span className="font-mono tabular-nums text-[11px] text-indigo-700 dark:text-sky-300">
+                          {mediaUploadProgress.phase === 'preparing' ? '…' : `${barPct}%`}
+                        </span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-indigo-200/70 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          style={{ width: `${barPct}%` }}
+                          className={`h-full rounded-full bg-gradient-to-l from-sky-500 to-indigo-600 transition-all duration-200 ${
+                            mediaUploadProgress.phase === 'processing' ? 'animate-pulse' : ''
+                          }`}
+                        />
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {mediaError && (
+                  <div className="flex items-start gap-2 text-right text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-800 max-w-lg">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{mediaError}</span>
+                  </div>
+                )}
 
                 {clipboardHint && (
                   <div className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 px-3 py-1.5 rounded-lg border border-amber-200 dark:border-amber-800">
@@ -826,48 +1257,74 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
                 )}
 
                 <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  ניתן גם לגרור תמונות לכאן • לחץ על "סמן על התמונה" כדי לצייר חץ או להקיף את השגיאה
+                  נתמך: תמונות, GIF מונפש וסרטוני MP4 / WebM / MOV • לתמונות ניתן ללחוץ "סמן על התמונה"
                 </div>
               </div>
             </div>
 
-            {/* Pasted / Uploaded Screenshots Preview with Built-In Annotator Button */}
+            {/* Pasted / Uploaded Screenshots & Videos Preview (Click to Preview / Play before Publishing!) */}
             {screenshots.length > 0 && (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-3">
-                {screenshots.map((src, idx) => (
-                  <div
-                    key={idx}
-                    className="relative group rounded-xl bg-slate-900 border border-slate-200 dark:border-slate-700 h-36 p-1.5 flex items-center justify-center overflow-hidden"
-                  >
-                    <img
-                      src={src}
-                      alt={`צילום מסך ${idx + 1}`}
-                      className="max-h-full max-w-full object-contain rounded"
-                    />
-                    <div className="absolute top-2 left-2 right-2 flex items-center justify-between gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setAnnotatingIndex(idx)}
-                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600/95 hover:bg-indigo-700 text-white text-[11px] font-bold shadow transition cursor-pointer"
-                        title="צייר חץ, עיגול או הדגשה על צילום המסך"
-                      >
-                        <PenTool className="w-3 h-3" />
-                        <span>סמן על התמונה</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setScreenshots((prev) => prev.filter((_, i) => i !== idx))
+                {screenshots.map((src, idx) => {
+                  const mediaInfo = getMediaInfo(src);
+                  const isVid = Boolean(mediaInfo?.isVideo);
+                  return (
+                    <div
+                      key={idx}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setPreviewMediaIndex(idx)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setPreviewMediaIndex(idx);
                         }
-                        className="p-1.5 rounded-lg bg-red-600/90 hover:bg-red-700 text-white shadow transition cursor-pointer"
-                        title="הסר תמונה"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      }}
+                      title={isVid ? 'לחץ לניגון תצוגה מקדימה של הסרטון' : 'לחץ להגדלת צילום המסך'}
+                      className="relative group/img rounded-2xl bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-blue-500 h-36 p-1.5 flex items-center justify-center overflow-hidden cursor-pointer transition shadow-2xs"
+                    >
+                      <MediaThumbnail
+                        src={src}
+                        alt={isVid ? `סרטון ${idx + 1}` : `צילום מסך ${idx + 1}`}
+                        className="w-full h-full rounded-xl"
+                        showBadge={!isVid}
+                      />
+                      <div className="absolute top-2 left-2 right-2 flex items-center justify-between gap-1 z-10">
+                        {isVid ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-950/85 border border-white/20 text-white text-[11px] font-bold shadow pointer-events-none">
+                            <Film className="w-3 h-3 text-sky-400" />
+                            <span>וידאו</span>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setAnnotatingIndex(idx);
+                            }}
+                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600/95 hover:bg-blue-700 text-white text-[11px] font-bold shadow transition cursor-pointer"
+                            title="צייר חץ, עיגול או הדגשה על צילום המסך"
+                          >
+                            <PenTool className="w-3 h-3" />
+                            <span>סמן על התמונה</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setScreenshots((prev) => prev.filter((_, i) => i !== idx));
+                          }}
+                          className="p-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-700 text-white shadow transition cursor-pointer"
+                          title={isVid ? 'הסר סרטון' : 'הסר תמונה'}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -899,9 +1356,21 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={!system.trim() || !testCaseId.trim() || !subject.trim() || !description.trim()}
+              disabled={
+                !system.trim() ||
+                !testCaseId.trim() ||
+                !subject.trim() ||
+                !description.trim() ||
+                isUploadingMedia ||
+                isRecordingScreen
+              }
               className={`flex items-center gap-1.5 sm:gap-2 px-4 sm:px-6 py-2.5 rounded-xl text-white text-xs sm:text-sm font-bold shadow-md transition whitespace-nowrap ${
-                !system.trim() || !testCaseId.trim() || !subject.trim() || !description.trim()
+                !system.trim() ||
+                !testCaseId.trim() ||
+                !subject.trim() ||
+                !description.trim() ||
+                isUploadingMedia ||
+                isRecordingScreen
                   ? 'bg-slate-400 dark:bg-slate-700 cursor-not-allowed opacity-60 shadow-none'
                   : 'bg-indigo-600 hover:bg-indigo-700 shadow-indigo-600/20 cursor-pointer'
               }`}
@@ -923,8 +1392,20 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
         )}
       </div>
 
-      {/* Built-in Screenshot Annotator Modal */}
-      {annotatingIndex !== null && screenshots[annotatingIndex] && (
+      {/* Built-in Pre-Publish Media Preview Lightbox (Video Playback & Image Zoom) */}
+      {previewMediaIndex !== null && screenshots.length > 0 && (
+        <LightboxModal
+          images={screenshots}
+          initialIndex={Math.min(previewMediaIndex, screenshots.length - 1)}
+          title={subject.trim() ? `תצוגה מקדימה - ${subject.trim()}` : 'תצוגה מקדימה של מדיה'}
+          onClose={() => setPreviewMediaIndex(null)}
+        />
+      )}
+
+      {/* Built-in Screenshot Annotator Modal (Images only — never videos) */}
+      {annotatingIndex !== null &&
+        screenshots[annotatingIndex] &&
+        !isVideoUrl(screenshots[annotatingIndex]) && (
         <ScreenshotAnnotatorModal
           imageSrc={screenshots[annotatingIndex]}
           onSave={(annotatedUrl) => {

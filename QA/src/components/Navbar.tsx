@@ -1,598 +1,381 @@
-import React, { useMemo, useState, useEffect, useRef } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  Plus,
-  Cloud,
-  Users,
-  UserCheck,
-  FolderPlus,
-  Layers,
-  Check,
-  X,
-  Lock,
-  ShieldCheck,
-  Settings,
-  Trash2,
   Archive,
-  BellRing,
-  Download,
-  LogOut,
-  BarChart3,
-  DatabaseBackup,
-  RefreshCw,
-  KeyRound,
-  SlidersHorizontal,
+  Check,
   ChevronDown,
-  MoreHorizontal,
-  Sun,
-  Moon,
+  Flame,
   Home,
-  Bot
+  Layers,
+  Menu,
+  Search
 } from 'lucide-react';
-import { StdIssue, SyncStatusInfo, TeamRole } from '../types/std';
+import { StdIssue } from '../types/std';
+import { useMobileBackHandler } from '../utils/modalViewportAndBack';
 
-interface NavbarProps {
+export interface NavbarProps {
   systems: string[];
   archivedSystems: string[];
   activeSystem: string;
   onSelectSystem: (sys: string) => void;
-  onAddSystem: (newSys: string) => void;
-  onManageSystem?: (sys: string) => void;
-  onRequestRemoveSystem?: (sys: string) => void;
-  onOpenArchiveModal?: () => void;
-  onOpenAdminReport?: () => void;
-  onOpenAdminBackup?: () => void;
-  onOpenTeamModal?: () => void;
-  onOpenSecurityModal?: () => void;
-  onOpenAdminToolsModal?: () => void;
-  onOpenMcpModal?: () => void;
-  onOpenProfileModal?: () => void;
-  pendingJoinRequestsCount?: number;
-  onManualSync?: () => void;
   issues: StdIssue[];
-  syncStatus: SyncStatusInfo;
   currentUserName: string;
-  currentUserRole: TeamRole;
-  canCreateOrEdit: boolean;
-  onOpenNewIssue: () => void;
-  onOpenFirebaseModal: () => void;
   isAdmin: boolean;
-  onLogoutUser: () => void;
-  notificationsEnabled: boolean;
-  onInstallAndNotify: () => void;
-  theme?: 'light' | 'dark';
-  onToggleTheme?: () => void;
+  pendingJoinRequestsCount?: number;
+  isDesktopSidebarOpen: boolean;
+  isMobileSidebarOpen: boolean;
+  onToggleMobileSidebar: () => void;
+  onOpenCommandPalette?: () => void;
+  onOpenProfileModal: () => void;
 }
 
 /**
- * סמל / לוגו יחידתי מרשים עבור "צב מן" – צוות בדיקות מדור נחשון
+ * סמל יחידתי מלוטש וקומפקטי עבור "צב מן"
  */
-const TzavManEmblem: React.FC = () => (
-  <div className="relative group shrink-0">
-    <div className="absolute -inset-1 rounded-2xl bg-gradient-to-tr from-indigo-600 via-violet-500 to-cyan-400 opacity-35 blur-xs group-hover:opacity-60 transition duration-300" />
-    <div className="relative w-11 h-11 sm:w-14 sm:h-14 rounded-2xl bg-slate-950 p-1 shadow-lg border border-indigo-400/30 flex items-center justify-center overflow-hidden">
+const TzavManEmblem: React.FC = () => {
+  const uniqueId = useId().replace(/:/g, '');
+  const shieldGradId = `tzvShieldGrad-${uniqueId}`;
+  const innerWingGradId = `tzvInnerWing-${uniqueId}`;
+
+  return (
+    <div className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-slate-950 p-0.5 shadow-sm border border-blue-400/30 flex items-center justify-center overflow-hidden shrink-0">
       <svg
         viewBox="0 0 64 64"
-        className="w-full h-full drop-shadow"
+        className="w-full h-full"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
+        aria-hidden="true"
       >
         <defs>
-          <linearGradient id="shieldGrad" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#4F46E5" />
-            <stop offset="52%" stopColor="#7C3AED" />
+          <linearGradient id={shieldGradId} x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#1D4ED8" />
+            <stop offset="55%" stopColor="#2563EB" />
             <stop offset="100%" stopColor="#06B6D4" />
           </linearGradient>
-          <linearGradient id="innerWing" x1="14" y1="12" x2="50" y2="52" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#E0E7FF" stopOpacity="0.95" />
-            <stop offset="100%" stopColor="#67E8F9" stopOpacity="0.85" />
+          <linearGradient id={innerWingGradId} x1="14" y1="12" x2="50" y2="52" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#E0F2FE" stopOpacity="0.96" />
+            <stop offset="100%" stopColor="#67E8F9" stopOpacity="0.9" />
           </linearGradient>
         </defs>
-
         <path
           d="M32 4L9 13.5V30.5C9 45.8 18.8 56.9 32 61C45.2 56.9 55 45.8 55 30.5V13.5L32 4Z"
-          fill="url(#shieldGrad)"
-          stroke="#A5B4FC"
+          fill={`url(#${shieldGradId})`}
+          stroke="#93C5FD"
           strokeWidth="1.5"
         />
-
         <path
           d="M32 9L14 16.5V30.2C14 42.4 21.6 51.5 32 55.2C42.4 51.5 50 42.4 50 30.2V16.5L32 9Z"
-          fill="#0F172A"
-          fillOpacity="0.82"
+          fill="#0B1220"
+          fillOpacity="0.84"
         />
-
-        <circle
-          cx="32"
-          cy="31"
-          r="14"
-          stroke="#38BDF8"
-          strokeWidth="1.2"
-          strokeDasharray="4 3"
-          opacity="0.55"
-        />
-        <circle
-          cx="32"
-          cy="31"
-          r="9.5"
-          stroke="#818CF8"
-          strokeWidth="1"
-          opacity="0.4"
-        />
-
         <path
           d="M21.5 31.5L28.5 38.5L43.5 22.5"
-          stroke="url(#innerWing)"
-          strokeWidth="4.5"
+          stroke={`url(#${innerWingGradId})`}
+          strokeWidth="4.6"
           strokeLinecap="round"
           strokeLinejoin="round"
         />
-
-        <path
-          d="M32 12.5L33.3 15.2L36.2 15.6L34.1 17.6L34.6 20.5L32 19.1L29.4 20.5L29.9 17.6L27.8 15.6L30.7 15.2L32 12.5Z"
-          fill="#38BDF8"
-        />
       </svg>
     </div>
-  </div>
-);
+  );
+};
 
 export const Navbar: React.FC<NavbarProps> = ({
   systems,
   archivedSystems,
   activeSystem,
   onSelectSystem,
-  onAddSystem,
-  onManageSystem,
-  onRequestRemoveSystem,
-  onOpenArchiveModal,
-  onOpenAdminReport,
-  onOpenAdminBackup,
-  onOpenTeamModal,
-  onOpenSecurityModal,
-  onOpenAdminToolsModal,
-  onOpenMcpModal,
-  onOpenProfileModal,
-  pendingJoinRequestsCount = 0,
-  onManualSync,
   issues,
-  syncStatus,
   currentUserName,
-  currentUserRole,
-  canCreateOrEdit,
-  onOpenNewIssue,
-  onOpenFirebaseModal,
   isAdmin,
-  onLogoutUser,
-  notificationsEnabled,
-  onInstallAndNotify,
-  theme = 'light',
-  onToggleTheme
+  pendingJoinRequestsCount = 0,
+  isDesktopSidebarOpen,
+  isMobileSidebarOpen,
+  onToggleMobileSidebar,
+  onOpenCommandPalette,
+  onOpenProfileModal
 }) => {
-  const [isAddingSystem, setIsAddingSystem] = useState(false);
-  const [newSystemName, setNewSystemName] = useState('');
-  const [isSyncSpinning, setIsSyncSpinning] = useState(false);
+  const [isSwitcherOpen, setIsSwitcherOpen] = useState(false);
+  const switcherRef = useRef<HTMLDivElement>(null);
 
-  const handleCreateSystem = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned = newSystemName.trim();
-    if (!cleaned) return;
-    onAddSystem(cleaned);
-    setNewSystemName('');
-    setIsAddingSystem(false);
-  };
+  const isInSystem = Boolean(activeSystem && activeSystem !== 'HOME');
+  const isViewingArchived = isInSystem && archivedSystems.includes(activeSystem);
 
-  // O(N) memoized counter map for all systems so rendering 10+ system tabs is instant O(1)
+  // Close the header system switcher whenever sidebar opens or user navigates home
+  useEffect(() => {
+    if (isDesktopSidebarOpen || isMobileSidebarOpen || !isInSystem) {
+      setIsSwitcherOpen(false);
+    }
+  }, [isDesktopSidebarOpen, isMobileSidebarOpen, isInSystem]);
+
+  useMobileBackHandler(isSwitcherOpen, () => setIsSwitcherOpen(false));
+
+  useEffect(() => {
+    if (!isSwitcherOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (switcherRef.current && !switcherRef.current.contains(e.target as Node)) {
+        setIsSwitcherOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsSwitcherOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [isSwitcherOpen]);
+
   const systemCounters = useMemo(() => {
-    const archivedSet = new Set(archivedSystems);
-    const systemsSet = new Set(systems);
     const totalBySys: Record<string, number> = {};
     const openBySys: Record<string, number> = {};
-    let allTotal = 0;
-    let allOpen = 0;
+    const criticalBySys: Record<string, number> = {};
 
     for (const iss of issues) {
       const sys = iss.system;
       totalBySys[sys] = (totalBySys[sys] || 0) + 1;
-      if (iss.status === 'פתוח') {
+      if (iss.status !== 'נבדק תקין' && iss.status !== 'חסום לבדיקה') {
         openBySys[sys] = (openBySys[sys] || 0) + 1;
-      }
-      if (!archivedSet.has(sys) && systemsSet.has(sys)) {
-        allTotal++;
-        if (iss.status === 'פתוח') {
-          allOpen++;
+        if (iss.severity === 'קריטית') {
+          criticalBySys[sys] = (criticalBySys[sys] || 0) + 1;
         }
       }
     }
+    return { totalBySys, openBySys, criticalBySys };
+  }, [issues]);
 
-    return { totalBySys, openBySys, allTotal, allOpen };
-  }, [issues, archivedSystems, systems]);
+  const userInitials = useMemo(() => {
+    const parts = (currentUserName || '').trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return 'צמ';
+    if (parts.length === 1) return parts[0].slice(0, 2);
+    return `${parts[0][0] || ''}${parts[1][0] || ''}`;
+  }, [currentUserName]);
 
-  const getCountForSystem = (sys: string) => {
-    if (sys === 'ALL') return systemCounters.allTotal;
-    return systemCounters.totalBySys[sys] || 0;
-  };
-
-  const getOpenCountForSystem = (sys: string) => {
-    if (sys === 'ALL') return systemCounters.allOpen;
-    return systemCounters.openBySys[sys] || 0;
-  };
-
-  const isViewingArchivedSystem = archivedSystems.includes(activeSystem);
+  const hasAdminAlert = isAdmin && pendingJoinRequestsCount > 0;
 
   return (
-    <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 shadow-xs" dir="rtl">
-      <div className="max-w-7xl mx-auto px-3 sm:px-6">
-        {/* Top Section: Responsive layout for Mobile & Desktop */}
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 py-2.5 sm:py-3 border-b border-slate-100 dark:border-slate-800/80">
-          {/* Brand Block + Mobile CTA */}
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectSystem('HOME');
-                  if (typeof window !== 'undefined') {
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }
-                }}
-                title="מעבר לדף הבית"
-                aria-label="צב מן — מעבר לדף הבית"
-                className="flex items-center gap-2.5 sm:gap-3.5 text-right rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60 active:scale-[0.98] transition cursor-pointer group"
-              >
-                <TzavManEmblem />
-                <div>
-                  <h1 className="text-xl sm:text-2xl font-black tracking-tight bg-gradient-to-l from-slate-950 via-indigo-950 to-indigo-700 dark:from-white dark:via-indigo-200 dark:to-cyan-400 bg-clip-text text-transparent leading-tight group-hover:opacity-90 transition">
-                    צב מן
-                  </h1>
-                  {/* Desktop/Tablet Subtitle inline under title */}
-                  <p className="hidden sm:block text-sm text-slate-600 dark:text-slate-400 mt-0.5 leading-snug">
-                    <span>סביבת עבודה של </span>
-                    <strong className="font-extrabold text-indigo-700 dark:text-indigo-400">צ</strong>וות{' '}
-                    <strong className="font-extrabold text-indigo-700 dark:text-indigo-400">ב</strong>דיקות{' '}
-                    <strong className="font-extrabold text-indigo-700 dark:text-indigo-400">מ</strong>דור{' '}
-                    <strong className="font-extrabold text-indigo-700 dark:text-indigo-400">נ</strong>חשון
-                  </p>
-                </div>
-              </button>
+    <header
+      dir="rtl"
+      className="sticky top-0 z-30 h-14 bg-white/85 dark:bg-[#0b1120]/85 backdrop-blur-xl border-b border-slate-200/80 dark:border-slate-800/80 safe-top"
+    >
+      <div className="h-full max-w-[1600px] mx-auto px-2.5 sm:px-4 flex items-center justify-between gap-2 min-w-0 sm:grid sm:grid-cols-[1fr_auto_1fr]">
+        {/* RIGHT (RTL Start): Sidebar Toggle + Logo (and "צב מן" on Home & sm+) */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0 sm:justify-self-start">
+          {/* Mobile Drawer Toggle (< lg only — Desktop uses the Floating Sidebar circular toggle) */}
+          <button
+            type="button"
+            onClick={onToggleMobileSidebar}
+            aria-label={isMobileSidebarOpen ? 'סגור תפריט צד' : 'פתח תפריט צד'}
+            aria-expanded={isMobileSidebarOpen}
+            className="lg:hidden relative flex items-center justify-center w-9 h-9 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            title={isMobileSidebarOpen ? 'סגור תפריט צד' : 'פתח תפריט צד'}
+          >
+            <Menu className="w-5 h-5" aria-hidden="true" />
+            {hasAdminAlert && !isMobileSidebarOpen && (
+              <span
+                className="absolute top-1.5 left-1.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-[#0b1120]"
+                aria-hidden="true"
+              />
+            )}
+          </button>
 
-              {/* Mobile New Bug CTA (Only for QA & Admin) */}
-              {canCreateOrEdit && (
-                <button
-                  type="button"
-                  onClick={onOpenNewIssue}
-                  className="lg:hidden flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white font-bold text-xs shadow-md shadow-indigo-600/20 transition cursor-pointer shrink-0"
-                >
-                  <Plus className="w-4 h-4 stroke-[2.5]" />
-                  <span>תקלה חדשה</span>
-                </button>
-              )}
-            </div>
-
-            {/* Mobile Full-Width Subtitle: Never truncated or overlapped by '+ תקלה חדשה' */}
-            <p className="sm:hidden text-xs text-slate-600 dark:text-slate-400 pr-0.5 leading-relaxed">
-              <span>סביבת עבודה של </span>
-              <strong className="font-extrabold text-indigo-700 dark:text-indigo-400">צ</strong>וות{' '}
-              <strong className="font-extrabold text-indigo-700 dark:text-indigo-400">ב</strong>דיקות{' '}
-              <strong className="font-extrabold text-indigo-700 dark:text-indigo-400">מ</strong>דור{' '}
-              <strong className="font-extrabold text-indigo-700 dark:text-indigo-400">נ</strong>חשון
-            </p>
-          </div>
-
-          {/* Row 2 on Mobile (Inline on Desktop): Sync Badge + Install/Notify + User Identity + Admin + Desktop CTA */}
-          <div className="flex items-center justify-between lg:justify-end gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar pt-1 lg:pt-0 border-t lg:border-t-0 border-slate-100 dark:border-slate-800/80">
-            {/* Live Sync Indicator & App Download / Notifications */}
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsSyncSpinning(true);
-                  onManualSync?.();
-                  setTimeout(() => setIsSyncSpinning(false), 900);
-                }}
-                title="סנכרון חי בזמן אמת"
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] sm:text-xs font-semibold transition cursor-pointer ${
-                  syncStatus.connected
-                    ? 'bg-emerald-50/90 hover:bg-emerald-100/90 border-emerald-200 text-emerald-800'
-                    : 'bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-800'
-                }`}
-              >
-                <span className="relative flex h-2 w-2">
-                  <span
-                    className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
-                      syncStatus.connected ? 'bg-emerald-500' : 'bg-amber-500'
-                    }`}
-                  />
-                  <span
-                    className={`relative inline-flex rounded-full h-2 w-2 ${
-                      syncStatus.connected ? 'bg-emerald-500' : 'bg-amber-500'
-                    }`}
-                  />
-                </span>
-                <RefreshCw
-                  className={`w-3.5 h-3.5 shrink-0 ${
-                    isSyncSpinning ? 'animate-spin text-indigo-600' : ''
-                  }`}
-                />
-                <span>סנכרון חי</span>
-                <span className="flex items-center gap-1 px-1.5 py-0.2 rounded-md bg-white/90 text-slate-700 border border-slate-200/60 text-[10px] sm:text-[11px]">
-                  <Users className="w-3 h-3 text-indigo-600" />
-                  <span dir="ltr">{syncStatus.onlineCount}</span>
-                </span>
-              </button>
-
-              {/* Install App & Notification Settings Button */}
-              {notificationsEnabled ? (
-                <button
-                  type="button"
-                  onClick={onInstallAndNotify}
-                  className="relative flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-600 border border-emerald-200 shadow-2xs transition cursor-pointer shrink-0"
-                  title="הגדרות התראות ואפליקציה"
-                  aria-label="הגדרות התראות"
-                >
-                  <BellRing className="w-4 h-4 text-emerald-600" />
-                  <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onInstallAndNotify}
-                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] sm:text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300 transition cursor-pointer shrink-0"
-                  title="הורד אפליקציה והפעל התראות על תקלות חדשות"
-                >
-                  <Download className="w-3.5 h-3.5 text-indigo-600" />
-                  <BellRing className="w-3.5 h-3.5 text-amber-600 animate-bounce" />
-                  <span>הורד אפליקציה + התראות</span>
-                </button>
-              )}
-
-              {/* AI Agent (MCP) Self-Service Button — Visible to ALL logged-in users (QA, Dev, Admin) */}
-              {onOpenMcpModal && (
-                <button
-                  type="button"
-                  onClick={onOpenMcpModal}
-                  className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/90 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/70 hover:border-indigo-400 text-indigo-800 dark:text-indigo-200 text-[11px] sm:text-xs font-extrabold transition cursor-pointer shrink-0 shadow-2xs"
-                  title="חבר את Antigravity או Claude לחשבון שלך (MCP)"
-                >
-                  <Bot className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                  <span>סוכן AI</span>
-                </button>
-              )}
-
-              {/* Admin Tools Button (Opens Centered Admin Tools Modal) */}
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={onOpenAdminToolsModal}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 hover:border-indigo-400 text-slate-800 dark:text-slate-200 hover:text-indigo-700 dark:hover:text-indigo-400 text-[11px] sm:text-xs font-extrabold transition cursor-pointer shrink-0 shadow-xs"
-                  title="כלי ניהול ושליטה"
-                >
-                  <MoreHorizontal className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                  <span>כלי מנהל</span>
-                  {pendingJoinRequestsCount > 0 ? (
-                    <span
-                      className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-black animate-pulse"
-                      title={`${pendingJoinRequestsCount} בקשות הצטרפות ממתינות לאישור`}
-                    >
-                      {pendingJoinRequestsCount}
-                    </span>
-                  ) : (
-                    archivedSystems.length > 0 && (
-                      <span className="w-2 h-2 rounded-full bg-amber-500" title="יש מערכות בארכיון" />
-                    )
-                  )}
-                </button>
-              )}
-            </div>
-
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              {/* Theme Mode Toggle (Light / Dark) */}
-              {onToggleTheme && (
-                <button
-                  type="button"
-                  onClick={onToggleTheme}
-                  className="flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-amber-400 border border-slate-200 dark:border-slate-700 shadow-2xs transition cursor-pointer shrink-0"
-                  title={theme === 'dark' ? 'עבור למצב יום (בהיר)' : 'עבור למצב לילה (כהה)'}
-                  aria-label="החלף מצב כהה/בהיר"
-                >
-                  {theme === 'dark' ? (
-                    <Sun className="w-4 h-4 text-amber-400 animate-in spin-in-180 duration-300" />
-                  ) : (
-                    <Moon className="w-4 h-4 text-slate-600 dark:text-slate-300 animate-in spin-in-180 duration-300" />
-                  )}
-                </button>
-              )}
-
-              {/* Logged-In User Badge (Clickable to open personal profile & stats modal) */}
-              <button
-                type="button"
-                onClick={onOpenProfileModal}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 hover:border-indigo-300 dark:border-slate-700 dark:hover:border-indigo-600 text-[11px] sm:text-xs font-medium text-slate-700 dark:text-slate-300 transition cursor-pointer"
-                title="לחץ לצפייה בפרטי המשתמש, הפרויקטים והפעילות שלך"
-              >
-                <UserCheck className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                <span className="font-bold text-slate-900 dark:text-slate-100 max-w-[100px] sm:max-w-[130px] truncate rtl-safe">
-                  {currentUserName}
-                </span>
-                <span
-                  className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
-                    isAdmin
-                      ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                      : currentUserRole === 'dev'
-                      ? 'bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300'
-                      : 'bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300'
-                  }`}
-                >
-                  {isAdmin ? 'מנהל' : currentUserRole === 'dev' ? 'מפתח' : 'בודק QA'}
-                </span>
-              </button>
-
-              {/* Switch User / Logout Button */}
-              <button
-                type="button"
-                onClick={onLogoutUser}
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-red-50 dark:hover:bg-red-950/40 text-slate-600 dark:text-slate-300 hover:text-red-600 dark:hover:text-red-400 border border-slate-200 dark:border-slate-700 hover:border-red-200 dark:hover:border-red-800 text-[11px] sm:text-xs font-semibold transition cursor-pointer"
-                title="התנתק / החלף משתמש"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">החלף משתמש</span>
-              </button>
-
-              {/* Desktop New Bug CTA (Only for QA & Admin) */}
-              {canCreateOrEdit && (
-                <button
-                  type="button"
-                  onClick={onOpenNewIssue}
-                  className="hidden lg:flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white font-bold text-sm shadow-md shadow-indigo-600/20 transition cursor-pointer"
-                >
-                  <Plus className="w-4 h-4 stroke-[2.5]" />
-                  <span>תקלה חדשה</span>
-                </button>
-              )}
-            </div>
-          </div>
+          {/* Brand Button: Logo + "צב מן" (text hidden on < sm only while inside a system to guarantee zero overlap) */}
+          <button
+            type="button"
+            onClick={() => {
+              onSelectSystem('HOME');
+              if (typeof window !== 'undefined') {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }
+            }}
+            title="מעבר לדף הבית"
+            aria-label="צב מן — מעבר לדף הבית"
+            className="flex items-center gap-2 py-1 px-0.5 sm:px-1 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 active:scale-[0.98] transition-opacity hover:opacity-90 cursor-pointer shrink-0"
+          >
+            <TzavManEmblem />
+            <span
+              className={`${
+                isInSystem ? 'hidden sm:inline' : 'inline'
+              } text-base sm:text-lg font-black tracking-tight text-slate-900 dark:text-white whitespace-nowrap`}
+            >
+              צב מן
+            </span>
+          </button>
         </div>
 
-        {/* Bottom Row: Fast System Switcher Bar (CARGO, נשקי ערד, etc.) - Only on Home Page */}
-        {(activeSystem === 'HOME' || !activeSystem) && (
-          <div className="flex items-center justify-between gap-2 py-2 overflow-x-auto no-scrollbar">
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            {/* 1. Home Button */}
-            <button
-              type="button"
-              onClick={() => onSelectSystem('HOME')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold transition shrink-0 cursor-pointer ${
-                activeSystem === 'HOME' || !activeSystem
-                  ? 'bg-slate-900 dark:bg-indigo-600 text-white shadow-sm'
-                  : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300'
-              }`}
-              title="חזור לדף הבית לבחירת מערכת"
+        {/* CENTER: Active System Switcher Pill — ONLY when inside a system AND Sidebar is CLOSED */}
+        <div className="flex-1 min-w-0 flex justify-center sm:flex-none sm:justify-self-center">
+          {isInSystem && (
+            <div
+              ref={switcherRef}
+              className={`relative max-w-full min-w-0 ${
+                isMobileSidebarOpen ? 'hidden' : 'inline-flex'
+              } ${isDesktopSidebarOpen ? 'lg:hidden' : 'lg:inline-flex'}`}
             >
-              <Home className="w-3.5 h-3.5" />
-              <span>דף הבית</span>
-            </button>
-
-            {/* Divider */}
-            <div className="h-4 w-px bg-slate-200 dark:bg-slate-700 mx-0.5 shrink-0" />
-
-            {/* 2. Systems Label */}
-            <span className="flex items-center gap-1.5 text-xs font-bold text-slate-500 dark:text-slate-400 shrink-0">
-              <Layers className="w-3.5 h-3.5 text-indigo-500" />
-              <span>מערכות:</span>
-            </span>
-
-            {/* 3. System Buttons */}
-            {systems.map((sys) => {
-              const isSelected = activeSystem === sys;
-              const total = getCountForSystem(sys);
-              const openCount = getOpenCountForSystem(sys);
-              return (
-                <div key={sys} className="flex items-center shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => onSelectSystem(sys)}
-                    className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-1.5 text-xs sm:text-sm font-bold transition cursor-pointer ${
-                      isAdmin && (onManageSystem || onRequestRemoveSystem) ? 'rounded-r-xl' : 'rounded-xl'
-                    } ${
-                      isSelected
-                        ? 'bg-slate-900 dark:bg-indigo-600 text-white shadow-sm'
-                        : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300'
-                    }`}
-                  >
-                    <span className="bidi-isolate">{sys}</span>
-                    <span
-                      className={`px-1.5 py-0.2 rounded-md text-[10px] sm:text-[11px] font-mono ${
-                        isSelected
-                          ? 'bg-white/20 text-white'
-                          : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
-                      }`}
-                    >
-                      {total}
-                    </span>
-                    {openCount > 0 && (
-                      <span
-                        className="w-2 h-2 rounded-full bg-red-500"
-                        title={`${openCount} תקלות פתוחות`}
-                      />
-                    )}
-                  </button>
-                  {isAdmin && (onManageSystem || onRequestRemoveSystem) && (
-                    <button
-                      type="button"
-                      onClick={() => (onManageSystem ? onManageSystem(sys) : onRequestRemoveSystem?.(sys))}
-                      className={`px-2 py-1.5 rounded-l-xl border-r text-xs transition cursor-pointer flex items-center justify-center ${
-                        isSelected
-                          ? 'bg-slate-800 dark:bg-indigo-700 hover:bg-indigo-600 text-slate-300 hover:text-white border-slate-700 dark:border-indigo-500'
-                          : 'bg-slate-200/80 dark:bg-slate-700 hover:bg-indigo-100 dark:hover:bg-slate-600 hover:text-indigo-700 dark:hover:text-indigo-300 text-slate-500 dark:text-slate-300 border-slate-300 dark:border-slate-600'
-                      }`}
-                      title={`ניהול מערכת ${sys}: עריכת שם, ארכיון או מחיקה (מנהל בלבד)`}
-                    >
-                      <SlidersHorizontal className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-
-            {/* Show badge if Admin is currently viewing an archived system */}
-            {isAdmin && isViewingArchivedSystem && (
               <button
                 type="button"
-                onClick={() => onSelectSystem(activeSystem)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600 text-white text-xs sm:text-sm font-bold shadow-sm shrink-0 cursor-pointer"
+                onClick={() => setIsSwitcherOpen((prev) => !prev)}
+                aria-expanded={isSwitcherOpen}
+                aria-haspopup="listbox"
+                title="לחץ להחלפה מהירה בין מערכות"
+                className={`inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-1.5 rounded-full border text-xs sm:text-sm font-extrabold max-w-full sm:max-w-[180px] md:max-w-[230px] lg:max-w-[280px] min-w-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                  isSwitcherOpen
+                    ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                    : isViewingArchived
+                    ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-700'
+                    : 'bg-slate-100/90 dark:bg-slate-800/90 hover:bg-slate-200/80 dark:hover:bg-slate-700/80 text-slate-900 dark:text-slate-100 border-slate-200/90 dark:border-slate-700/90'
+                }`}
               >
-                <Archive className="w-3.5 h-3.5" />
-                <span className="bidi-isolate">{activeSystem} (בארכיון)</span>
-                <span className="px-1.5 py-0.2 rounded-md text-[10px] font-mono bg-white/20">
-                  {getCountForSystem(activeSystem)}
-                </span>
-              </button>
-            )}
-
-
-
-            {/* Admin-Only Controls: + Add System & Archive Drawer */}
-            {isAdmin && (
-              <>
-                {!isAddingSystem ? (
-                  <button
-                    type="button"
-                    onClick={() => setIsAddingSystem(true)}
-                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-dashed border-indigo-300 bg-indigo-50/40 hover:bg-indigo-50 hover:border-indigo-500 text-indigo-700 text-xs font-bold transition shrink-0 cursor-pointer"
-                    title="הוסף מערכת חדשה לבדיקה (זמין למנהל בלבד)"
-                  >
-                    <FolderPlus className="w-3.5 h-3.5" />
-                    <span>+ הוספת מערכת</span>
-                  </button>
+                {isViewingArchived ? (
+                  <Archive className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 ) : (
-                  <form onSubmit={handleCreateSystem} className="flex items-center gap-1 shrink-0">
-                    <input
-                      type="text"
-                      value={newSystemName}
-                      onChange={(e) => setNewSystemName(e.target.value)}
-                      placeholder="שם מערכת חדשה..."
-                      autoFocus
-                      className="w-28 sm:w-32 px-2.5 py-1 text-xs rounded-lg border border-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 rtl-safe"
-                    />
-                    <button
-                      type="submit"
-                      className="p-1.5 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 cursor-pointer"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                    </button>
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      isSwitcherOpen ? 'bg-white' : 'bg-blue-600 dark:bg-sky-400'
+                    }`}
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="truncate bidi-isolate">{activeSystem}</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
+                    isSwitcherOpen ? 'rotate-180 text-white' : 'text-slate-400 dark:text-slate-400'
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {isSwitcherOpen && (
+                <div
+                  role="listbox"
+                  aria-label="בחר מערכת"
+                  className="absolute top-full mt-2 left-1/2 -translate-x-1/2 w-[min(88vw,300px)] bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl p-2 z-50 animate-in fade-in zoom-in-95"
+                >
+                  <div className="flex items-center justify-between px-2.5 py-1.5 mb-1 border-b border-slate-100 dark:border-slate-800">
+                    <span className="text-[11px] font-extrabold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5 text-blue-600 dark:text-sky-400" aria-hidden="true" />
+                      <span>החלפת מערכת מהירה</span>
+                    </span>
+                    <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                      {systems.length}
+                    </span>
+                  </div>
+
+                  <div className="max-h-64 overflow-y-auto modal-scroll-area space-y-1 py-0.5">
+                    {systems.map((sys) => {
+                      const isCurrent = activeSystem === sys;
+                      const openCount = systemCounters.openBySys[sys] || 0;
+                      const criticalCount = systemCounters.criticalBySys[sys] || 0;
+
+                      return (
+                        <button
+                          key={sys}
+                          type="button"
+                          role="option"
+                          aria-selected={isCurrent}
+                          onClick={() => {
+                            onSelectSystem(sys);
+                            setIsSwitcherOpen(false);
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer text-right ${
+                            isCurrent
+                              ? 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30'
+                              : 'hover:bg-slate-100/80 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 border border-transparent'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`w-2 h-2 rounded-full shrink-0 ${
+                                isCurrent
+                                  ? 'bg-blue-600 dark:bg-sky-400'
+                                  : criticalCount > 0
+                                  ? 'bg-rose-500'
+                                  : 'bg-slate-300 dark:bg-slate-600'
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate bidi-isolate">{sys}</span>
+                          </span>
+
+                          <span className="flex items-center gap-1.5 shrink-0 tabular-nums">
+                            {criticalCount > 0 && (
+                              <span className="inline-flex items-center gap-0.5 text-[10px] font-mono font-bold text-rose-600 dark:text-rose-400">
+                                <Flame className="w-3 h-3 fill-rose-500 text-rose-500" aria-hidden="true" />
+                                <span>{criticalCount}</span>
+                              </span>
+                            )}
+                            <span className="px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-mono">
+                              {openCount}
+                            </span>
+                            {isCurrent && (
+                              <Check className="w-3.5 h-3.5 text-blue-600 dark:text-sky-400" aria-hidden="true" />
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="pt-1.5 mt-1 border-t border-slate-100 dark:border-slate-800">
                     <button
                       type="button"
-                      onClick={() => setIsAddingSystem(false)}
-                      className="p-1.5 rounded-lg bg-slate-100 text-slate-500 hover:bg-slate-200 cursor-pointer"
+                      onClick={() => {
+                        onSelectSystem('HOME');
+                        setIsSwitcherOpen(false);
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-blue-700 dark:hover:text-sky-300 hover:bg-slate-100/80 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                     >
-                      <X className="w-3.5 h-3.5" />
+                      <Home className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>חזור לדף הבית</span>
                     </button>
-                  </form>
-                )}
-              </>
-            )}
-          </div>
-          </div>
-        )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* LEFT (RTL End): 3-tier responsive Quick Search + User Name Pill (zero overlap at 640px & mobile!) */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0 sm:justify-self-end">
+          {onOpenCommandPalette && (
+            <button
+              type="button"
+              onClick={onOpenCommandPalette}
+              title="חיפוש גלובלי ופקודות מהירות (Ctrl+K)"
+              aria-label="פתח חיפוש מהיר (Ctrl+K)"
+              className={`${
+                isInSystem ? 'hidden sm:inline-flex' : 'hidden min-[440px]:inline-flex'
+              } items-center justify-center w-9 h-9 lg:w-auto lg:gap-2 lg:px-3.5 rounded-full bg-slate-100/90 hover:bg-slate-200/80 dark:bg-slate-800/90 dark:hover:bg-slate-700/80 border border-slate-200/80 dark:border-slate-700/80 text-xs font-bold text-slate-600 dark:text-slate-300 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500`}
+            >
+              <Search className="w-4 h-4 lg:w-3.5 lg:h-3.5 text-slate-500 dark:text-slate-300 shrink-0" aria-hidden="true" />
+              <span className="hidden lg:inline whitespace-nowrap">חיפוש מהיר</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onOpenProfileModal}
+            title={`פרופיל משתמש: ${currentUserName}`}
+            aria-label={`פרופיל משתמש: ${currentUserName}`}
+            className={`inline-flex items-center justify-center rounded-full bg-slate-100/90 hover:bg-slate-200/80 dark:bg-slate-800/90 dark:hover:bg-slate-700/80 border border-slate-200/80 dark:border-slate-700/80 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+              isInSystem
+                ? 'p-0.5 sm:gap-2 sm:pl-3 sm:pr-1 sm:py-1 sm:max-w-[145px] md:max-w-[190px] lg:max-w-[200px]'
+                : 'gap-1.5 sm:gap-2 pl-2.5 sm:pl-3 pr-1 py-1 max-w-[175px] sm:max-w-[220px]'
+            }`}
+          >
+            <span className="w-7 h-7 rounded-full bg-blue-600 dark:bg-sky-500 text-white dark:text-slate-950 text-[11px] font-black flex items-center justify-center shrink-0">
+              {userInitials}
+            </span>
+            <span
+              className={`${
+                isInSystem ? 'hidden sm:inline' : 'inline'
+              } text-xs font-bold text-slate-800 dark:text-slate-100 truncate rtl-safe`}
+            >
+              {currentUserName}
+            </span>
+          </button>
+        </div>
       </div>
     </header>
   );

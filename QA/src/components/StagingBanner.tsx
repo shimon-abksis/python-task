@@ -14,7 +14,7 @@ export const StagingBanner: React.FC = () => {
       role="status"
       aria-label="סביבת בדיקות Pre-Prod"
       dir="rtl"
-      className="sticky top-0 z-[60] w-full bg-gradient-to-l from-amber-600 via-orange-600 to-amber-600 text-white border-b border-amber-400/60 shadow-md px-3 py-1.5"
+      className="relative z-40 w-full bg-gradient-to-l from-amber-600 via-orange-600 to-amber-600 text-white border-b border-amber-400/60 shadow-xs px-3 py-1.5"
     >
       <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs font-extrabold">
         <div className="flex items-center gap-2 min-w-0">

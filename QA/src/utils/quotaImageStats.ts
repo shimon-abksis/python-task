@@ -8,6 +8,13 @@ export interface WorkspaceImageStats {
   inlineBase64Bytes: number;
 }
 
+function isInlineBase64Media(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    (value.startsWith('data:image/') || value.startsWith('data:video/'))
+  );
+}
+
 export function isInlineBase64Image(value: unknown): value is string {
   return typeof value === 'string' && value.startsWith('data:image/');
 }
@@ -15,7 +22,7 @@ export function isInlineBase64Image(value: unknown): value is string {
 export function isRemoteDriveImageUrl(value: unknown): value is string {
   if (typeof value !== 'string') return false;
   const trimmed = value.trim();
-  if (!trimmed || isInlineBase64Image(trimmed)) return false;
+  if (!trimmed || isInlineBase64Media(trimmed)) return false;
   return /^https?:\/\//i.test(trimmed);
 }
 
@@ -36,7 +43,7 @@ export function computeWorkspaceImageStats(
     for (const m of list || []) {
       if (m?.deletedAt) continue;
       for (const sc of m.screenshots || []) {
-        if (isInlineBase64Image(sc)) {
+        if (isInlineBase64Media(sc)) {
           inlineBase64ImageCount += 1;
           inlineBase64Bytes += sc.length;
         } else if (isRemoteDriveImageUrl(sc)) {
@@ -48,7 +55,7 @@ export function computeWorkspaceImageStats(
 
   for (const iss of issues || []) {
     for (const sc of iss.screenshots || []) {
-      if (isInlineBase64Image(sc)) {
+      if (isInlineBase64Media(sc)) {
         inlineBase64ImageCount += 1;
         inlineBase64Bytes += sc.length;
       } else if (isRemoteDriveImageUrl(sc)) {
@@ -57,7 +64,7 @@ export function computeWorkspaceImageStats(
     }
     for (const c of iss.comments || []) {
       if (!c?.screenshot) continue;
-      if (isInlineBase64Image(c.screenshot)) {
+      if (isInlineBase64Media(c.screenshot)) {
         inlineBase64ImageCount += 1;
         inlineBase64Bytes += c.screenshot.length;
       } else if (isRemoteDriveImageUrl(c.screenshot)) {

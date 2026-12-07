@@ -9,6 +9,7 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+    touch-action: manipulation;
   }
 
   html.dark {
@@ -19,11 +20,13 @@
     direction: rtl;
     text-align: right;
     overflow-x: hidden;
+    background-color: #eef2f7;
+    color: #0c1629;
   }
 
   html.dark body {
-    background-color: #090d16;
-    color: #f1f5f9;
+    background-color: #070c17;
+    color: #f0f6ff;
   }
 
   /* Clear readability for all inputs & textareas in dark mode */
@@ -32,6 +35,191 @@
     color: #94a3b8;
     opacity: 0.9;
   }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle Concept C ambient canvas backdrop (calm sapphire glow, zero visual noise) */
+.tzv-app-canvas {
+  background-color: #eef2f7;
+  background-image:
+    radial-gradient(circle at 86% 0%, rgba(2, 132, 199, 0.11), transparent 40%),
+    radial-gradient(circle at 12% 4%, rgba(29, 78, 216, 0.08), transparent 36%);
+}
+
+html.dark .tzv-app-canvas {
+  background-color: #070c17;
+  background-image:
+    radial-gradient(circle at 86% 0%, rgba(56, 189, 248, 0.13), transparent 42%),
+    radial-gradient(circle at 12% 4%, rgba(37, 99, 235, 0.11), transparent 38%);
+}
+
+/* Tactile glass card utility (Concept C Home + Floating Dock) */
+.tzv-glass-card {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow:
+    0 8px 24px rgba(15, 35, 75, 0.055),
+    0 1px 0 rgba(255, 255, 255, 0.9) inset;
+}
+
+html.dark .tzv-glass-card {
+  background: rgba(15, 23, 42, 0.8);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow:
+    0 12px 28px rgba(0, 0, 0, 0.34),
+    0 1px 0 rgba(255, 255, 255, 0.07) inset;
+}
+
+/* Premium Floating Sidebar surface (Light soft ice-white gradient / Dark sleek midnight gradient) */
+.tzv-floating-sidebar {
+  background: linear-gradient(
+    170deg,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(244, 248, 255, 0.94) 55%,
+    rgba(234, 242, 255, 0.93) 100%
+  );
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow:
+    0 18px 44px -12px rgba(15, 35, 75, 0.12),
+    0 4px 14px -4px rgba(15, 35, 75, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+html.dark .tzv-floating-sidebar {
+  background: linear-gradient(
+    170deg,
+    rgba(19, 28, 46, 0.95) 0%,
+    rgba(13, 20, 36, 0.96) 58%,
+    rgba(10, 15, 29, 0.97) 100%
+  );
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow:
+    0 22px 50px -12px rgba(0, 0, 0, 0.58),
+    0 6px 18px -4px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Vibrant Blue-Indigo active nav pill for Premium Floating Sidebar */
+.tzv-nav-active {
+  background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
+  box-shadow:
+    0 8px 18px -6px rgba(37, 99, 235, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+html.dark .tzv-nav-active {
+  background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
+  box-shadow:
+    0 10px 22px -6px rgba(37, 99, 235, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+/* Glassy SideBar V7 — Frosted Flyout Popovers & Custom Glass Pill Tooltips */
+.tzv-glass-flyout {
+  background: linear-gradient(
+    165deg,
+    rgba(255, 255, 255, 0.94) 0%,
+    rgba(244, 248, 255, 0.92) 100%
+  );
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  box-shadow:
+    0 20px 48px -12px rgba(15, 35, 75, 0.18),
+    0 6px 18px -6px rgba(15, 35, 75, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+html.dark .tzv-glass-flyout {
+  background: linear-gradient(
+    165deg,
+    rgba(20, 30, 50, 0.94) 0%,
+    rgba(12, 19, 34, 0.96) 100%
+  );
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  box-shadow:
+    0 24px 54px -10px rgba(0, 0, 0, 0.62),
+    0 8px 20px -6px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09);
+}
+
+/* Soft glassy icon tile for Collapsed Icon-Rail */
+.tzv-rail-tile {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(226, 232, 240, 0.85);
+  box-shadow:
+    0 2px 6px rgba(15, 35, 75, 0.045),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    color 180ms ease;
+}
+
+.tzv-rail-tile:hover {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: rgba(147, 197, 253, 0.9);
+  box-shadow:
+    0 8px 18px -6px rgba(37, 99, 235, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+  transform: scale(1.06);
+}
+
+html.dark .tzv-rail-tile {
+  background: rgba(30, 41, 59, 0.58);
+  border: 1px solid rgba(71, 85, 105, 0.5);
+  box-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+html.dark .tzv-rail-tile:hover {
+  background: rgba(30, 41, 59, 0.92);
+  border-color: rgba(56, 189, 248, 0.45);
+  box-shadow:
+    0 8px 20px -6px rgba(56, 189, 248, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.11);
+  transform: scale(1.06);
+}
+
+@keyframes tzvFlyoutIn {
+  from {
+    opacity: 0;
+    transform: translate3d(8px, 0, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.tzv-flyout-in {
+  animation: tzvFlyoutIn 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+@keyframes tzvSlideInRight {
+  from {
+    opacity: 0.75;
+    transform: translate3d(100%, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.drawer-slide-in-right {
+  animation: tzvSlideInRight 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
 }
 
 /* Prevent English words (Safari, Chrome, CARGO, IDs) from breaking RTL alignment */
@@ -49,6 +237,15 @@
 .modal-scroll-area {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 /* Safe-area helpers for iPhone notch / Dynamic Island / Home Indicator & Android gesture bar */
@@ -148,6 +345,8 @@
   .animate-in.fade-in,
   .animate-in.fade-in.zoom-in-95,
   .animate-in.slide-in-from-left,
+  .drawer-slide-in-right,
+  .tzv-flyout-in,
   .exit-toast-in {
     animation: none !important;
   }
@@ -238,4 +437,25 @@ html.dark .mobile-table-scrollbar::-webkit-scrollbar-thumb {
 
 html.dark .mobile-table-scrollbar::-webkit-scrollbar-thumb:hover {
   background: #a5b4fc;
+}
+
+@keyframes tzvTvProgress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.tzv-tv-progress-bar {
+  transform-origin: right center;
+  animation: tzvTvProgress 12s linear forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tzv-tv-progress-bar {
+    animation: none;
+    transform: scaleX(1);
+  }
 }

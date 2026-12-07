@@ -35,7 +35,8 @@ import {
   getChatDayKey,
   parseMessageTokens
 } from '../utils/chatUtils';
-import { sanitizeImageUrl } from '../utils/securityUtils';
+import { getMediaInfo } from '../utils/mediaUtils';
+import { MediaThumbnail } from './MediaThumbnail';
 import { useModalUx } from '../utils/modalViewportAndBack';
 
 interface SystemChatDrawerProps {
@@ -805,8 +806,8 @@ export const SystemChatDrawer: React.FC<SystemChatDrawerProps> = ({
                               }`}
                             >
                               {msg.screenshots.map((rawImgUrl, imgIdx) => {
-                                const imgUrl = sanitizeImageUrl(rawImgUrl);
-                                if (!imgUrl) return null;
+                                const mediaInfo = getMediaInfo(rawImgUrl);
+                                if (!mediaInfo) return null;
                                 return (
                                   <button
                                     key={imgIdx}
@@ -815,19 +816,23 @@ export const SystemChatDrawer: React.FC<SystemChatDrawerProps> = ({
                                       onOpenLightbox(
                                         msg.screenshots || [],
                                         imgIdx,
-                                        `${system} • צילום מצ׳אט (${msg.author})`
+                                        `${system} • מדיה מצ׳אט (${msg.author})`
                                       )
                                     }
                                     className="relative group/img rounded-xl overflow-hidden border border-black/10 dark:border-white/10 bg-slate-200 dark:bg-slate-800 aspect-video cursor-pointer"
                                   >
-                                    <img
-                                      src={imgUrl}
-                                      alt={`צילום מצורף ${imgIdx + 1}`}
-                                      className="w-full h-full object-cover"
+                                    <MediaThumbnail
+                                      src={rawImgUrl}
+                                      alt={`מדיה מצורפת ${imgIdx + 1}`}
+                                      objectFit="cover"
+                                      compact
+                                      className="w-full h-full"
                                     />
-                                    <div className="absolute inset-0 bg-black/0 group-hover/img:bg-black/30 flex items-center justify-center opacity-0 group-hover/img:opacity-100 transition">
-                                      <Maximize2 className="w-4 h-4 text-white drop-shadow" />
-                                    </div>
+                                    {!mediaInfo.isVideo && (
+                                      <div className="absolute inset-0 bg-black/0 group-hover/img:bg-black/30 flex items-center justify-center opacity-0 group-hover/img:opacity-100 transition">
+                                        <Maximize2 className="w-4 h-4 text-white drop-shadow" />
+                                      </div>
+                                    )}
                                   </button>
                                 );
                               })}

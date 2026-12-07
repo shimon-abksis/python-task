@@ -1,4 +1,5 @@
 import type { TeamRole } from '../types/std';
+import { isAllowedMediaHost, sanitizeMediaUrl } from './mediaUtils.ts';
 
 const ENVELOPE_PREFIX = 'tzv_enc_v1:';
 const ENVELOPE_KEY = 'TzavMan_Nahshon_QA_Shield_2026';
@@ -148,45 +149,16 @@ export function verifyUserAuthSignature(user: {
 }
 
 /**
- * סינון ואימות קישורי תמונות לחסימת הזרקת קוד (XSS / javascript: URIs / דומיינים חיצוניים לא מורשים)
+ * סינון ואימות קישורי תמונות ומדיה לחסימת הזרקת קוד (XSS / javascript: URIs / SVG / דומיינים חיצוניים לא מורשים)
  */
-const ALLOWED_IMAGE_HOST_SUFFIXES = [
-  'drive.google.com',
-  'googleusercontent.com',
-  'firebasestorage.googleapis.com'
-];
-
 export function isAllowedImageHost(hostname: string): boolean {
-  const lower = hostname.toLowerCase();
-  if (typeof window !== 'undefined' && window.location.hostname.toLowerCase() === lower) {
-    return true;
-  }
-  return ALLOWED_IMAGE_HOST_SUFFIXES.some(
-    (suffix) => lower === suffix || lower.endsWith(`.${suffix}`)
-  );
+  return isAllowedMediaHost(hostname);
 }
 
+export { sanitizeMediaUrl };
+
 export function sanitizeImageUrl(rawUrl: unknown): string | null {
-  if (typeof rawUrl !== 'string') return null;
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return null;
-
-  // Allow safe data:image/* base64 strings (exclude SVG script injection)
-  if (/^data:image\/(png|jpe?g|webp|gif|bmp);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) {
-    return trimmed;
-  }
-
-  // Allow only HTTPS URLs hosted on trusted image domains (Drive / Firebase Storage / same-origin)
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === 'https:' && isAllowedImageHost(parsed.hostname)) {
-      return trimmed;
-    }
-  } catch {
-    // invalid URL
-  }
-
-  return null;
+  return sanitizeMediaUrl(rawUrl);
 }
 
 const VALID_APPS_SCRIPT_RE =

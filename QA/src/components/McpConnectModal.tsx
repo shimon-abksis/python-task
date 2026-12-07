@@ -735,7 +735,7 @@ export const McpConnectModal: React.FC<McpConnectModalProps> = ({
                       <strong className="text-slate-900 dark:text-slate-100">
                         אפשר לצרף צילומי מסך דרך הסוכן?
                       </strong>{' '}
-                      כן! ציין לסוכן את הנתיב של צילום המסך אצלך במחשב (PNG / JPG / WEBP) והוא יעלה אותו אוטומטית ל-Google Drive ויצרף לתקלה או לתגובה.
+                      כן! ציין לסוכן את הנתיב של צילום המסך אצלך במחשב (PNG / JPG / WEBP) והוא יעלה אותו אוטומטית לענן ויצרף לתקלה או לתגובה.
                     </div>
                     <div>
                       <strong className="text-slate-900 dark:text-slate-100">
