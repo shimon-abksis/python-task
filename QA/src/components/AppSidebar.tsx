@@ -43,7 +43,6 @@ export interface AppSidebarProps {
   onSelectSystem: (sys: string) => void;
   onAddSystem: (newSys: string) => void;
   onManageSystem?: (sys: string) => void;
-  onOpenCommandPalette?: () => void;
   onOpenMcpModal?: () => void;
   notificationsEnabled: boolean;
   onInstallAndNotify: () => void;
@@ -125,7 +124,6 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   onSelectSystem,
   onAddSystem,
   onManageSystem,
-  onOpenCommandPalette,
   onOpenMcpModal,
   notificationsEnabled,
   onInstallAndNotify,
@@ -386,10 +384,11 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             value={sidebarSearch}
             onChange={(e) => setSidebarSearch(e.target.value)}
             placeholder="חיפוש מערכת או כלי..."
+            title="חיפוש מערכת או כלי (Ctrl+K לחיפוש גלובלי)"
             aria-label="חיפוש מערכת או כלי"
-            className="w-full pr-9 pl-14 py-2 text-xs rounded-2xl border border-slate-200/85 dark:border-slate-700/75 bg-white/85 dark:bg-slate-900/75 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400 dark:focus:border-blue-500 transition-all rtl-safe"
+            className="w-full pr-9 pl-8 py-2 text-xs rounded-2xl border border-slate-200/85 dark:border-slate-700/75 bg-white/85 dark:bg-slate-900/75 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400 dark:focus:border-blue-500 transition-all rtl-safe"
           />
-          {sidebarSearch ? (
+          {sidebarSearch && (
             <button
               type="button"
               onClick={() => setSidebarSearch('')}
@@ -398,19 +397,6 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             >
               <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
-          ) : (
-            onOpenCommandPalette && (
-              <button
-                type="button"
-                onClick={() => runAction(onOpenCommandPalette)}
-                title="פתח חיפוש גלובלי ופקודות (Ctrl+K)"
-                aria-label="פתח חיפוש גלובלי (Ctrl+K)"
-                dir="ltr"
-                className="absolute left-2 top-1/2 -translate-y-1/2 px-1.5 py-0.5 rounded-lg bg-slate-100/90 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-500/20 text-[10px] font-mono font-extrabold text-slate-500 dark:text-slate-300 hover:text-blue-600 dark:hover:text-sky-300 border border-slate-200/80 dark:border-slate-700 transition-colors cursor-pointer"
-              >
-                Ctrl+K
-              </button>
-            )
           )}
         </div>
       </div>

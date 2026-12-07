@@ -2557,7 +2557,6 @@ export function App() {
           onSelectSystem={handleSelectSystem}
           onAddSystem={handleAddSystem}
           onManageSystem={isAdmin ? (sys) => setSystemToManage(sys) : undefined}
-          onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
           onOpenMcpModal={() => setIsMcpModalOpen(true)}
           notificationsEnabled={notificationsEnabled}
           onInstallAndNotify={handleInstallAndNotify}
