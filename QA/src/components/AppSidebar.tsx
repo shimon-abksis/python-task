@@ -156,6 +156,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   const [isAdminSectionOpen, setIsAdminSectionOpen] = useState<boolean>(true);
   const [sidebarSearch, setSidebarSearch] = useState('');
   const desktopSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const desktopNewSystemInputRef = useRef<HTMLInputElement | null>(null);
+  const mobileNewSystemInputRef = useRef<HTMLInputElement | null>(null);
 
   // Mobile drawer locks body scroll and closes cleanly on phone Back button / swipe-back
   useModalUx(isMobileOpen, onCloseMobile);
@@ -173,15 +175,34 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   }, [isInSystem]);
 
   useEffect(() => {
+    if (!isAddingSystem) return;
+    const raf = requestAnimationFrame(() => {
+      const mobileEl = mobileNewSystemInputRef.current;
+      const desktopEl = desktopNewSystemInputRef.current;
+      if (isMobileOpen && mobileEl && mobileEl.getClientRects().length > 0) {
+        mobileEl.focus();
+      } else if (desktopEl && desktopEl.getClientRects().length > 0) {
+        desktopEl.focus();
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [isAddingSystem, isMobileOpen]);
+
+  useEffect(() => {
     if (!isMobileOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (isAddingSystem) {
+          setIsAddingSystem(false);
+          setNewSystemName('');
+          return;
+        }
         onCloseMobile();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isMobileOpen, onCloseMobile]);
+  }, [isMobileOpen, isAddingSystem, onCloseMobile]);
 
   const systemCounters = useMemo(() => {
     const openBySys: Record<string, number> = {};
@@ -553,9 +574,18 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   ) : (
                     <form onSubmit={handleCreateSystem} className="flex items-center gap-1 pt-0.5">
                       <input
+                        ref={mode === 'mobile' ? mobileNewSystemInputRef : desktopNewSystemInputRef}
                         type="text"
                         value={newSystemName}
                         onChange={(e) => setNewSystemName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setIsAddingSystem(false);
+                            setNewSystemName('');
+                          }
+                        }}
                         placeholder="שם מערכת חדשה…"
                         aria-label="שם מערכת חדשה"
                         className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-xl border border-blue-400 dark:border-blue-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/30 rtl-safe"
