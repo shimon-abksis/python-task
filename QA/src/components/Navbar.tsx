@@ -219,7 +219,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 aria-expanded={isSwitcherOpen}
                 aria-haspopup="listbox"
                 title="לחץ להחלפה מהירה בין מערכות"
-                className={`inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-1.5 rounded-full border text-xs sm:text-sm font-extrabold max-w-full sm:max-w-[280px] min-w-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                className={`inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-1.5 rounded-full border text-xs sm:text-sm font-extrabold max-w-full sm:max-w-[180px] md:max-w-[230px] lg:max-w-[280px] min-w-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
                   isSwitcherOpen
                     ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
                     : isViewingArchived
@@ -336,18 +336,20 @@ export const Navbar: React.FC<NavbarProps> = ({
           )}
         </div>
 
-        {/* LEFT (RTL End): Compact desktop Ctrl+K pill + User Name Pill (zero mobile header clutter!) */}
-        <div className="flex items-center gap-2 shrink-0 sm:justify-self-end">
+        {/* LEFT (RTL End): 3-tier responsive Quick Search + User Name Pill (zero overlap at 640px & mobile!) */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0 sm:justify-self-end">
           {onOpenCommandPalette && (
             <button
               type="button"
               onClick={onOpenCommandPalette}
               title="חיפוש גלובלי ופקודות מהירות (Ctrl+K)"
               aria-label="פתח חיפוש מהיר (Ctrl+K)"
-              className="hidden md:inline-flex items-center gap-2 h-9 px-3.5 rounded-full bg-slate-100/90 hover:bg-slate-200/80 dark:bg-slate-800/90 dark:hover:bg-slate-700/80 border border-slate-200/80 dark:border-slate-700/80 text-xs font-bold text-slate-600 dark:text-slate-300 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+              className={`${
+                isInSystem ? 'hidden sm:inline-flex' : 'hidden min-[440px]:inline-flex'
+              } items-center justify-center w-9 h-9 lg:w-auto lg:gap-2 lg:px-3.5 rounded-full bg-slate-100/90 hover:bg-slate-200/80 dark:bg-slate-800/90 dark:hover:bg-slate-700/80 border border-slate-200/80 dark:border-slate-700/80 text-xs font-bold text-slate-600 dark:text-slate-300 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500`}
             >
-              <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-              <span>חיפוש מהיר</span>
+              <Search className="w-4 h-4 lg:w-3.5 lg:h-3.5 text-slate-500 dark:text-slate-300 shrink-0" aria-hidden="true" />
+              <span className="hidden lg:inline whitespace-nowrap">חיפוש מהיר</span>
             </button>
           )}
 
@@ -358,7 +360,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             aria-label={`פרופיל משתמש: ${currentUserName}`}
             className={`inline-flex items-center justify-center rounded-full bg-slate-100/90 hover:bg-slate-200/80 dark:bg-slate-800/90 dark:hover:bg-slate-700/80 border border-slate-200/80 dark:border-slate-700/80 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
               isInSystem
-                ? 'p-0.5 sm:gap-2 sm:pl-3 sm:pr-1 sm:py-1 sm:max-w-[200px]'
+                ? 'p-0.5 sm:gap-2 sm:pl-3 sm:pr-1 sm:py-1 sm:max-w-[145px] md:max-w-[190px] lg:max-w-[200px]'
                 : 'gap-1.5 sm:gap-2 pl-2.5 sm:pl-3 pr-1 py-1 max-w-[175px] sm:max-w-[220px]'
             }`}
           >
