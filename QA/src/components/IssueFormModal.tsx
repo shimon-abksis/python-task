@@ -46,6 +46,7 @@ import {
   getSavedGoogleDriveUrl,
   uploadMediaToGoogleDriveDetailed
 } from '../services/googleDriveService';
+import { saveMediaBlobToCache } from '../utils/idbStorage';
 import { MediaThumbnail } from './MediaThumbnail';
 import {
   downloadSampleCsvTemplate,
@@ -308,6 +309,10 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
               }
             });
             if (outcome.ok && outcome.url) {
+              if (kind === 'video' && outcome.fileId) {
+                // Save original video Blob into IndexedDB cache immediately -> 0ms full-quality playback!
+                void saveMediaBlobToCache(outcome.fileId, file, file.type || 'video/mp4');
+              }
               addedItems.push(outcome.url);
               if (kind === 'video') addedVideoCount++;
               else addedGifCount++;

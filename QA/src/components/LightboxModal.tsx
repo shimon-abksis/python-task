@@ -14,11 +14,14 @@ import {
   Move,
   Film,
   Image as ImageIcon,
-  Loader2
+  Loader2,
+  RefreshCw
 } from 'lucide-react';
 import { getMediaInfo, sanitizeMediaUrl } from '../utils/mediaUtils';
+import { fetchMediaBlobFromCloud } from '../services/googleDriveService';
 import { useModalUx } from '../utils/modalViewportAndBack';
 import { MediaThumbnail } from './MediaThumbnail';
+import { CustomVideoPlayer } from './CustomVideoPlayer';
 
 interface LightboxModalProps {
   images: string[];
@@ -26,8 +29,6 @@ interface LightboxModalProps {
   title?: string;
   onClose: () => void;
 }
-
-const DIRECT_STREAM_TIMEOUT_MS = 4000;
 
 function dataUrlToVideoBlobUrl(dataUrl: string): string | null {
   try {
@@ -59,15 +60,19 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
   const [rotation, setRotation] = useState(0);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
-  const [streamAttemptIndex, setStreamAttemptIndex] = useState(0);
-  const [videoLoading, setVideoLoading] = useState(false);
+
+  // Native original-quality cloud video resolution state (IndexedDB 0ms cache -> GET_MEDIA -> iframe fallback)
+  const [resolvedVideoUrl, setResolvedVideoUrl] = useState<string | null>(null);
+  const [resolvedVideoMime, setResolvedVideoMime] = useState<string>('');
+  const [videoMode, setVideoMode] = useState<'loading' | 'native' | 'iframe'>('loading');
+  const [iframeLoading, setIframeLoading] = useState(false);
+  const [retryCounter, setRetryCounter] = useState(0);
   const [isPlayerFullscreen, setIsPlayerFullscreen] = useState(false);
-  const [inlineBlobUrl, setInlineBlobUrl] = useState<string | null>(null);
+  const [fullscreenTrigger, setFullscreenTrigger] = useState(0);
 
   const dragStartRef = useRef({ x: 0, y: 0 });
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
-  const playerContainerRef = useRef<HTMLDivElement | null>(null);
-  const videoElRef = useRef<HTMLVideoElement | null>(null);
+  const iframeContainerRef = useRef<HTMLDivElement | null>(null);
 
   const currentInfo = getMediaInfo(images[currentIndex]);
   const currentSrc = currentInfo?.safeUrl || '';
@@ -76,21 +81,8 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
   const isDirectVideo = currentInfo?.kind === 'direct-video';
   const isGif = Boolean(currentInfo?.isGif);
 
-  const directStreamCandidates = currentInfo?.directStreamUrls || [];
-  const activeDirectStreamUrl =
-    isCloudVideo && streamAttemptIndex < directStreamCandidates.length
-      ? directStreamCandidates[streamAttemptIndex]
-      : null;
-  const useDirectVideoPlayer = isDirectVideo || Boolean(activeDirectStreamUrl);
-  const useIframeFallback = isCloudVideo && !activeDirectStreamUrl;
-
   const safeClose = useCallback(() => {
-    if (
-      typeof document !== 'undefined' &&
-      document.fullscreenElement &&
-      playerContainerRef.current &&
-      document.fullscreenElement === playerContainerRef.current
-    ) {
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
       document.exitFullscreen?.().catch(() => {});
     }
     onClose();
@@ -106,85 +98,143 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
 
   useEffect(() => {
     resetTransform();
-    setStreamAttemptIndex(0);
-    setVideoLoading(isVideo);
-  }, [currentIndex, isVideo]);
+  }, [currentIndex]);
 
-  // Convert inline data:video/... to a temporary Blob URL for smooth iOS Safari / Android playback & seeking
+  // Resolve original-quality video Blob URL (0ms IndexedDB cache -> authenticated GET_MEDIA -> graceful iframe fallback)
   useEffect(() => {
-    if (!isDirectVideo || !currentSrc.startsWith('data:video/')) {
-      setInlineBlobUrl(null);
+    let cancelled = false;
+    let createdObjectUrl: string | null = null;
+
+    if (!isVideo || !currentSrc) {
+      setResolvedVideoUrl(null);
+      setResolvedVideoMime('');
+      setVideoMode('loading');
+      setIframeLoading(false);
       return;
     }
-    const blobUrl = dataUrlToVideoBlobUrl(currentSrc);
-    setInlineBlobUrl(blobUrl);
+
+    // Direct inline video (data:video/...) or direct HTTPS video file
+    if (isDirectVideo) {
+      if (currentSrc.startsWith('data:video/')) {
+        createdObjectUrl = dataUrlToVideoBlobUrl(currentSrc);
+        setResolvedVideoUrl(createdObjectUrl || currentSrc);
+        const mimeMatch = currentSrc.match(/^data:([^;]+);/i);
+        setResolvedVideoMime(mimeMatch ? mimeMatch[1] : '');
+      } else {
+        setResolvedVideoUrl(currentSrc);
+        setResolvedVideoMime('');
+      }
+      setVideoMode('native');
+      setIframeLoading(false);
+      return () => {
+        if (createdObjectUrl) {
+          try {
+            URL.revokeObjectURL(createdObjectUrl);
+          } catch {
+            // ignore
+          }
+        }
+      };
+    }
+
+    // Cloud video: check IndexedDB cache first (0ms), then authenticated GET_MEDIA, else fall back cleanly to iframe
+    const fileId = currentInfo?.driveFileId;
+    if (!isCloudVideo || !fileId) {
+      setResolvedVideoUrl(null);
+      setResolvedVideoMime('');
+      setVideoMode('iframe');
+      setIframeLoading(true);
+      return;
+    }
+
+    setResolvedVideoUrl(null);
+    setResolvedVideoMime('');
+    setVideoMode('loading');
+    setIframeLoading(false);
+
+    fetchMediaBlobFromCloud(fileId, { bypassCache: retryCounter > 0 })
+      .then((res) => {
+        if (cancelled) return;
+        if (res.ok && res.blob && res.blob.size > 0) {
+          createdObjectUrl = URL.createObjectURL(res.blob);
+          setResolvedVideoUrl(createdObjectUrl);
+          setResolvedVideoMime(res.mimeType || res.blob.type || 'video/mp4');
+          setVideoMode('native');
+          setIframeLoading(false);
+        } else {
+          // Graceful fallback (e.g. older Apps Script returning Unknown action or >18MB file)
+          setResolvedVideoUrl(null);
+          setResolvedVideoMime('');
+          setVideoMode('iframe');
+          setIframeLoading(true);
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setResolvedVideoUrl(null);
+        setResolvedVideoMime('');
+        setVideoMode('iframe');
+        setIframeLoading(true);
+      });
+
     return () => {
-      if (blobUrl) {
+      cancelled = true;
+      if (createdObjectUrl) {
         try {
-          URL.revokeObjectURL(blobUrl);
+          URL.revokeObjectURL(createdObjectUrl);
         } catch {
           // ignore
         }
       }
     };
-  }, [isDirectVideo, currentSrc]);
+  }, [isVideo, isDirectVideo, isCloudVideo, currentSrc, currentInfo?.driveFileId, retryCounter]);
 
-  // 4-second watchdog timeout for direct stream URLs: if stalled without error, auto-advance to next URL / iframe fallback
+  // Safety timeout for iframe fallback loading spinner
   useEffect(() => {
-    if (!isCloudVideo || !activeDirectStreamUrl || !videoLoading) return;
-    const timer = window.setTimeout(() => {
-      setStreamAttemptIndex((prev) => prev + 1);
-    }, DIRECT_STREAM_TIMEOUT_MS);
-    return () => window.clearTimeout(timer);
-  }, [isCloudVideo, activeDirectStreamUrl, videoLoading, streamAttemptIndex]);
+    if (videoMode !== 'iframe' || !iframeLoading) return;
+    const t = window.setTimeout(() => setIframeLoading(false), 3500);
+    return () => window.clearTimeout(t);
+  }, [videoMode, iframeLoading, retryCounter]);
 
-  // Safety timeout for iframe fallback loading spinner so it never stays stuck visually
-  useEffect(() => {
-    if (!useIframeFallback || !videoLoading) return;
-    const timer = window.setTimeout(() => {
-      setVideoLoading(false);
-    }, 3500);
-    return () => window.clearTimeout(timer);
-  }, [useIframeFallback, videoLoading]);
-
+  // Track iframe container fullscreen state
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const handleFsChange = () => {
-      const container = playerContainerRef.current;
-      setIsPlayerFullscreen(Boolean(container && document.fullscreenElement === container));
+      if (videoMode === 'iframe') {
+        setIsPlayerFullscreen(
+          Boolean(iframeContainerRef.current && document.fullscreenElement === iframeContainerRef.current)
+        );
+      }
     };
     document.addEventListener('fullscreenchange', handleFsChange);
     return () => document.removeEventListener('fullscreenchange', handleFsChange);
-  }, []);
+  }, [videoMode]);
 
-  const handleTogglePlayerFullscreen = useCallback(() => {
-    if (typeof document === 'undefined') return;
-    const container = playerContainerRef.current;
-    if (!container) return;
-
-    if (document.fullscreenElement === container) {
-      document.exitFullscreen?.().catch(() => {});
+  const handleToggleFullscreen = useCallback(() => {
+    if (!isVideo) return;
+    if (videoMode === 'native') {
+      setFullscreenTrigger((n) => n + 1);
       return;
     }
-
-    if (typeof container.requestFullscreen === 'function') {
-      container.requestFullscreen().catch(() => {
-        const videoEl = videoElRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
-        videoEl?.webkitEnterFullscreen?.();
-      });
-    } else {
-      const videoEl = videoElRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
-      videoEl?.webkitEnterFullscreen?.();
+    if (typeof document === 'undefined') return;
+    const container = iframeContainerRef.current;
+    if (!container) return;
+    if (document.fullscreenElement === container) {
+      document.exitFullscreen?.().catch(() => {});
+    } else if (typeof container.requestFullscreen === 'function') {
+      container.requestFullscreen().catch(() => {});
     }
-  }, []);
+  }, [isVideo, videoMode]);
 
   const goPrev = () => {
     if (images.length <= 1) return;
+    setRetryCounter(0);
     setCurrentIndex((prev) => (prev - 1 + images.length) % images.length);
   };
 
   const goNext = () => {
     if (images.length <= 1) return;
+    setRetryCounter(0);
     setCurrentIndex((prev) => (prev + 1) % images.length);
   };
 
@@ -211,7 +261,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
       if (isVideo) {
         if (e.code === 'KeyF' || e.key === 'f' || e.key === 'F') {
           e.preventDefault();
-          handleTogglePlayerFullscreen();
+          handleToggleFullscreen();
         }
       } else {
         if (e.key === '+' || e.key === '=') handleZoomIn();
@@ -220,15 +270,17 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
       }
       if (images.length > 1) {
         if (e.key === 'ArrowLeft') {
+          setRetryCounter(0);
           setCurrentIndex((prev) => (prev + 1) % images.length);
         } else if (e.key === 'ArrowRight') {
+          setRetryCounter(0);
           setCurrentIndex((prev) => (prev - 1 + images.length) % images.length);
         }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [images.length, isVideo, safeClose, handleTogglePlayerFullscreen]);
+  }, [images.length, isVideo, safeClose, handleToggleFullscreen]);
 
   const handleWheel = (e: React.WheelEvent) => {
     if (isVideo) return;
@@ -299,15 +351,17 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
   };
 
   const handleDownload = () => {
-    const safeUrl = sanitizeMediaUrl(activeDirectStreamUrl || currentSrc);
-    if (!safeUrl) return;
+    const downloadUrl =
+      isVideo && resolvedVideoUrl ? resolvedVideoUrl : sanitizeMediaUrl(currentSrc);
+    if (!downloadUrl) return;
     const link = document.createElement('a');
-    link.href = safeUrl;
+    link.href = downloadUrl;
     link.rel = 'noopener noreferrer';
     let ext = 'png';
     if (isVideo) {
-      if (/video\/mp4|\.mp4/i.test(safeUrl)) ext = 'mp4';
-      else if (/video\/quicktime|\.mov/i.test(safeUrl)) ext = 'mov';
+      const mimeOrSrc = `${resolvedVideoMime} ${currentSrc}`;
+      if (/video\/mp4|\.mp4/i.test(mimeOrSrc)) ext = 'mp4';
+      else if (/video\/quicktime|\.mov/i.test(mimeOrSrc)) ext = 'mov';
       else ext = 'webm';
     } else if (isGif) {
       ext = 'gif';
@@ -317,10 +371,6 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
   };
 
   if (!currentInfo || !currentSrc) return null;
-
-  const directVideoSrc = isDirectVideo
-    ? inlineBlobUrl || currentSrc
-    : activeDirectStreamUrl || '';
 
   return (
     <div
@@ -423,10 +473,23 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
             </>
           ) : (
             <>
+              {/* Retry reload button in fallback mode (e.g. while cloud video is still processing on legacy script) */}
+              {videoMode === 'iframe' && (
+                <button
+                  type="button"
+                  onClick={() => setRetryCounter((c) => c + 1)}
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold transition cursor-pointer"
+                  title="נסה לטעון את הסרטון מחדש"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-sky-400" />
+                  <span className="hidden sm:inline">נסה לטעון שוב</span>
+                </button>
+              )}
+
               {/* In-App Fullscreen Control (keeps team strictly inside Tzav-Man) */}
               <button
                 type="button"
-                onClick={handleTogglePlayerFullscreen}
+                onClick={handleToggleFullscreen}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600/35 hover:bg-indigo-600/55 border border-indigo-400/40 text-indigo-100 text-xs font-bold transition cursor-pointer"
                 title={isPlayerFullscreen ? 'צא ממסך מלא (F)' : 'פתח סרטון במסך מלא (F)'}
               >
@@ -438,11 +501,11 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
                 <span>{isPlayerFullscreen ? 'צא ממסך מלא' : 'מסך מלא'}</span>
               </button>
 
-              {isDirectVideo && (
+              {videoMode === 'native' && resolvedVideoUrl && (
                 <button
                   type="button"
                   onClick={handleDownload}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition cursor-pointer"
                   title="הורד סרטון"
                 >
                   <Download className="w-4 h-4" />
@@ -521,85 +584,78 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
 
         {isVideo ? (
           <div
-            ref={playerContainerRef}
+            ref={iframeContainerRef}
             onClick={(e) => e.stopPropagation()}
             className={`relative flex items-center justify-center bg-black overflow-hidden shadow-2xl ${
-              isPlayerFullscreen
+              isPlayerFullscreen && videoMode === 'iframe'
                 ? 'w-screen h-screen rounded-none border-0'
-                : 'w-[96vw] h-[72dvh] md:w-[min(92vw,1120px)] md:h-[min(78vh,680px)] rounded-2xl border border-slate-700/80'
+                : 'w-[96vw] h-[74dvh] md:w-[min(92vw,1140px)] md:h-[min(78vh,700px)] rounded-2xl border border-slate-700/80'
             }`}
           >
-            {/* Clean Loading Indicator instead of blank black frame */}
-            {videoLoading && (
-              <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-slate-950/80 backdrop-blur-xs text-white">
-                <Loader2 className="w-9 h-9 animate-spin text-sky-400" />
-                <span className="text-xs sm:text-sm font-bold text-slate-200">
-                  טוען סרטון באיכות מלאה...
-                </span>
+            {videoMode === 'loading' ? (
+              <div className="w-full h-full flex flex-col items-center justify-center gap-3.5 bg-slate-950 text-white p-6 text-center">
+                <div className="w-14 h-14 rounded-2xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center">
+                  <Loader2 className="w-7 h-7 animate-spin text-sky-400" />
+                </div>
+                <div className="space-y-1">
+                  <div className="text-sm sm:text-base font-extrabold text-white">
+                    טוען סרטון באיכות מלאה...
+                  </div>
+                  <div className="text-xs text-slate-400">
+                    שולף קובץ מקורי ללא הורדת איכות
+                  </div>
+                </div>
               </div>
-            )}
-
-            {useDirectVideoPlayer && directVideoSrc ? (
-              <video
-                ref={videoElRef}
-                key={directVideoSrc}
-                src={directVideoSrc}
-                controls
-                playsInline
-                autoPlay
-                preload="metadata"
-                onLoadedMetadata={(e) => {
-                  setVideoLoading(false);
-                  // Gently attempt playback without getting stuck if mobile browser blocks autoplay
-                  const playPromise = e.currentTarget.play?.();
-                  if (playPromise && typeof playPromise.catch === 'function') {
-                    playPromise.catch(() => {});
-                  }
-                }}
-                onLoadedData={() => setVideoLoading(false)}
-                onCanPlay={() => setVideoLoading(false)}
+            ) : videoMode === 'native' && resolvedVideoUrl ? (
+              <CustomVideoPlayer
+                src={resolvedVideoUrl}
+                poster={currentInfo.thumbnailUrl}
+                fullscreenTrigger={fullscreenTrigger}
+                onFullscreenChange={setIsPlayerFullscreen}
                 onError={() => {
                   if (isCloudVideo) {
-                    // Silently fall back to next direct stream candidate or embedded iframe
-                    setVideoLoading(true);
-                    setStreamAttemptIndex((prev) => prev + 1);
-                  } else {
-                    setVideoLoading(false);
+                    setResolvedVideoUrl(null);
+                    setVideoMode('iframe');
+                    setIframeLoading(true);
                   }
                 }}
-                className="w-full h-full object-contain bg-black"
               />
-            ) : useIframeFallback ? (
+            ) : (
               <>
+                {iframeLoading && (
+                  <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-slate-950/85 text-white">
+                    <Loader2 className="w-8 h-8 animate-spin text-sky-400" />
+                    <span className="text-xs sm:text-sm font-bold text-slate-200">
+                      טוען סרטון באיכות מלאה...
+                    </span>
+                  </div>
+                )}
                 <iframe
-                  key={currentSrc}
+                  key={`${currentSrc}-${retryCounter}`}
                   src={currentSrc}
                   title={title || `סרטון ${currentIndex + 1}`}
-                  onLoad={() => setVideoLoading(false)}
+                  onLoad={() => setIframeLoading(false)}
                   className="w-full h-full border-0 bg-black"
                   allow="autoplay; fullscreen"
                   allowFullScreen
                   referrerPolicy="strict-origin-when-cross-origin"
                 />
-                {/* Compact corner shield covering top-right external pop-out icon in embedded player */}
+                {/* Compact corner shield covering top-right external pop-out icon in embedded fallback */}
                 <div
                   aria-hidden="true"
                   className="absolute top-0 right-0 z-20 w-11 h-11 bg-black/90 pointer-events-auto cursor-default"
                 />
-              </>
-            ) : null}
 
-            {/* Floating Exit Fullscreen Button while player container is fullscreen */}
-            {isPlayerFullscreen && (
-              <button
-                type="button"
-                onClick={handleTogglePlayerFullscreen}
-                className="absolute top-3 left-3 z-30 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/85 hover:bg-slate-800 text-white border border-slate-700 text-xs font-bold shadow-lg cursor-pointer transition"
-                title="צא ממסך מלא (Esc / F)"
-              >
-                <Minimize className="w-4 h-4" />
-                <span>צא ממסך מלא</span>
-              </button>
+                {/* Clean Retry Pill in bottom-left when in fallback mode */}
+                <button
+                  type="button"
+                  onClick={() => setRetryCounter((c) => c + 1)}
+                  className="sm:hidden absolute bottom-3 left-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-900/90 border border-white/20 text-white text-xs font-bold shadow-lg cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-sky-400" />
+                  <span>נסה לטעון שוב</span>
+                </button>
+              </>
             )}
           </div>
         ) : (
@@ -623,7 +679,10 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
             <button
               key={idx}
               type="button"
-              onClick={() => setCurrentIndex(idx)}
+              onClick={() => {
+                setRetryCounter(0);
+                setCurrentIndex(idx);
+              }}
               className={`relative h-14 w-20 rounded-lg overflow-hidden border-2 transition shrink-0 cursor-pointer bg-slate-950 ${
                 idx === currentIndex
                   ? 'border-indigo-500 ring-2 ring-indigo-500/40 scale-105'

@@ -7,6 +7,22 @@ export const MAX_VIDEO_DRIVE_BYTES = 25 * 1024 * 1024; // 25MB להעלאה בא
 export const MAX_GIF_DRIVE_BYTES = 10 * 1024 * 1024; // 10MB ל-GIF בענן
 export const MAX_INLINE_MEDIA_BYTES = 2 * 1024 * 1024; // 2MB fallback מקומי
 export const MAX_SCREEN_RECORDING_SECONDS = 30;
+export const QA_VIDEO_PLAYBACK_RATES = [0.5, 1, 1.5, 2] as const;
+export const VIDEO_CONTROLS_AUTO_HIDE_MS = 2500;
+
+export function getNextPlaybackRate(current: number): number {
+  const idx = QA_VIDEO_PLAYBACK_RATES.findIndex((r) => Math.abs(r - current) < 0.05);
+  if (idx === -1) return 1;
+  return QA_VIDEO_PLAYBACK_RATES[(idx + 1) % QA_VIDEO_PLAYBACK_RATES.length];
+}
+
+export function formatVideoDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const totalSec = Math.floor(seconds);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
 
 export const MEDIA_FILE_ACCEPT =
   'image/png,image/jpeg,image/webp,image/gif,image/bmp,video/mp4,video/webm,video/quicktime';
