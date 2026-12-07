@@ -51,7 +51,7 @@ export const SystemSelectorHome: React.FC<SystemSelectorHomeProps> = ({
   // Global stats calculation (scoped strictly to visible/authorized systems)
   const visibleIssues = issues.filter((i) => systems.includes(i.system));
   const criticalOpenIssues = visibleIssues.filter(
-    (i) => i.severity === 'קריטית' && i.status !== 'נבדק תקין'
+    (i) => i.severity === 'קריטית' && i.status !== 'נבדק תקין' && i.status !== 'חסום לבדיקה'
   ).length;
   const inProgressIssues = visibleIssues.filter(
     (i) => i.status === 'פתוח' || i.status === 'בטיפול' || i.status === 'ניתן לבדוק שוב'
@@ -190,9 +190,10 @@ export const SystemSelectorHome: React.FC<SystemSelectorHomeProps> = ({
         {systems.map((sys) => {
           const sysIssues = issues.filter((i) => i.system === sys);
           const totalCount = sysIssues.length;
-          const openCount = sysIssues.filter((i) => i.status !== 'נבדק תקין').length;
+          const openCount = sysIssues.filter((i) => i.status !== 'נבדק תקין' && i.status !== 'חסום לבדיקה').length;
+          const blockedCount = sysIssues.filter((i) => i.status === 'חסום לבדיקה').length;
           const criticalCount = sysIssues.filter(
-            (i) => i.severity === 'קריטית' && i.status !== 'נבדק תקין'
+            (i) => i.severity === 'קריטית' && i.status !== 'נבדק תקין' && i.status !== 'חסום לבדיקה'
           ).length;
           const resolvedCount = sysIssues.filter((i) => i.status === 'נבדק תקין').length;
           const unreadChatCount = chatUnreadBySystem[sys] || 0;
@@ -251,7 +252,7 @@ export const SystemSelectorHome: React.FC<SystemSelectorHomeProps> = ({
                 </div>
 
                 {/* Clean 3-Metric Summary Strip */}
-                <div className="grid grid-cols-3 gap-2 tabular-nums">
+                <div className={`grid ${blockedCount > 0 ? 'grid-cols-4' : 'grid-cols-3'} gap-2 tabular-nums`}>
                   <div className="rounded-2xl bg-slate-100/75 dark:bg-slate-800/60 px-2.5 py-2 text-center">
                     <span className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                       פתוחות
@@ -287,6 +288,17 @@ export const SystemSelectorHome: React.FC<SystemSelectorHomeProps> = ({
                       {resolvedCount}
                     </span>
                   </div>
+
+                  {blockedCount > 0 && (
+                    <div className="rounded-2xl bg-violet-50 dark:bg-violet-950/40 px-2.5 py-2 text-center">
+                      <span className="block text-[11px] font-semibold text-violet-600 dark:text-violet-300">
+                        חסומות
+                      </span>
+                      <span className="text-sm font-black font-mono text-violet-700 dark:text-violet-300">
+                        {blockedCount}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Sleek Resolution Progress Bar */}

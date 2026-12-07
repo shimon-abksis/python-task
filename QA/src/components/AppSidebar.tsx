@@ -309,7 +309,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     const criticalBySys: Record<string, number> = {};
     for (const iss of issues) {
       const sys = iss.system;
-      if (iss.status !== 'נבדק תקין') {
+      if (iss.status !== 'נבדק תקין' && iss.status !== 'חסום לבדיקה') {
         openBySys[sys] = (openBySys[sys] || 0) + 1;
         if (iss.severity === 'קריטית') {
           criticalBySys[sys] = (criticalBySys[sys] || 0) + 1;

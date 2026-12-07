@@ -163,7 +163,8 @@ export const AdminReportModal: React.FC<AdminReportModalProps> = ({
       { label: 'נבדק תקין', count: stats.passed, color: '#10b981' },
       { label: 'ניתן לבדוק שוב', count: stats.readyToRetest, color: '#3b82f6' },
       { label: 'בטיפול', count: stats.inProgress, color: '#f59e0b' },
-      { label: 'פתוח', count: stats.open, color: '#ef4444' }
+      { label: 'פתוח', count: stats.open, color: '#ef4444' },
+      { label: 'חסום לבדיקה', count: stats.blocked, color: '#8b5cf6' }
     ];
 
     let accumulatedFraction = 0;
@@ -625,6 +626,16 @@ export const AdminReportModal: React.FC<AdminReportModalProps> = ({
                       {stats.open} ({stats.openPct}%)
                     </span>
                   </div>
+
+                  <div className="flex items-center justify-between gap-2 p-2 rounded-xl bg-violet-50/60 dark:bg-violet-950/30 border border-violet-100 dark:border-violet-900/50">
+                    <span className="flex items-center gap-2 font-bold text-slate-800 dark:text-slate-200">
+                      <span className="w-2.5 h-2.5 rounded-full bg-violet-500 shrink-0" />
+                      <span>חסום לבדיקה</span>
+                    </span>
+                    <span className="font-extrabold font-mono text-slate-900 dark:text-white tabular-nums" dir="ltr">
+                      {stats.blocked} ({stats.blockedPct}%)
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -874,6 +885,9 @@ export const AdminReportModal: React.FC<AdminReportModalProps> = ({
                         {sysStat.open > 0 && (
                           <div style={{ width: `${sysStat.openPct}%` }} className="bg-red-500 h-full" />
                         )}
+                        {sysStat.blocked > 0 && (
+                          <div style={{ width: `${sysStat.blockedPct}%` }} className="bg-violet-500 h-full" />
+                        )}
                       </div>
 
                       <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400 mt-1.5 font-semibold tabular-nums">
@@ -881,6 +895,7 @@ export const AdminReportModal: React.FC<AdminReportModalProps> = ({
                         <span>לבדיקה: {sysStat.readyToRetest}</span>
                         <span>בטיפול: {sysStat.inProgress}</span>
                         <span>פתוח: {sysStat.open}</span>
+                        {sysStat.blocked > 0 && <span className="text-violet-500">חסום: {sysStat.blocked}</span>}
                       </div>
                     </button>
                   );

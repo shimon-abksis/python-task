@@ -118,7 +118,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     const authSet = new Set(authorizedSystemsList);
     for (const iss of issues) {
       if (!authSet.has(iss.system)) continue;
-      if (iss.status !== 'נבדק תקין') {
+      if (iss.status !== 'נבדק תקין' && iss.status !== 'חסום לבדיקה') {
         openBySys[iss.system] = (openBySys[iss.system] || 0) + 1;
         if (iss.severity === 'קריטית') {
           critBySys[iss.system] = (critBySys[iss.system] || 0) + 1;

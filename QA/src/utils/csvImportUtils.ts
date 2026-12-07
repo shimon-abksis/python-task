@@ -232,7 +232,8 @@ export function parseCsvBufferToIssues(options: ParseCsvIssuesOptions): ParseCsv
         cleanStatus === 'פתוח' ||
         cleanStatus === 'בטיפול' ||
         cleanStatus === 'ניתן לבדוק שוב' ||
-        cleanStatus === 'נבדק תקין'
+        cleanStatus === 'נבדק תקין' ||
+        cleanStatus === 'חסום לבדיקה'
           ? cleanStatus
           : 'פתוח';
 

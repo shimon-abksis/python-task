@@ -21,8 +21,14 @@ const STATUS_PRIORITY: Record<StdStatus, number> = {
   פתוח: 0,
   בטיפול: 1,
   'ניתן לבדוק שוב': 2,
-  'נבדק תקין': 3
+  'נבדק תקין': 3,
+  'חסום לבדיקה': 4
 };
+
+/** תקלה פתוחה למפתח = לא 'נבדק תקין' ולא 'חסום לבדיקה' (תסריט חסום אינו באג פתוח). */
+function isOpenDevStatus(status: StdStatus | string | undefined | null): boolean {
+  return status !== 'נבדק תקין' && status !== 'חסום לבדיקה';
+}
 
 export interface ReleaseReadinessInfo {
   status: ReleaseReadinessStatus;
@@ -55,10 +61,12 @@ export interface SystemReportStat {
   inProgress: number;
   readyToRetest: number;
   passed: number;
+  blocked: number;
   openPct: number;
   inProgressPct: number;
   readyToRetestPct: number;
   passedPct: number;
+  blockedPct: number;
   openCriticalCount: number;
   openHighCount: number;
   readiness: ReleaseReadinessStatus;
@@ -87,6 +95,8 @@ export interface ReportStatusStats {
   inProgressPct: number;
   readyToRetestPct: number;
   passedPct: number;
+  blocked: number;
+  blockedPct: number;
   handlingOrRetest: number;
   handlingOrRetestPct: number;
 }
@@ -167,10 +177,10 @@ export function computeReleaseReadiness(
 ): ReleaseReadinessInfo {
   const total = scopedIssues.length;
   const openCriticalCount = scopedIssues.filter(
-    (i) => (i.severity || 'בינונית') === 'קריטית' && i.status !== 'נבדק תקין'
+    (i) => (i.severity || 'בינונית') === 'קריטית' && isOpenDevStatus(i.status)
   ).length;
   const openHighCount = scopedIssues.filter(
-    (i) => (i.severity || 'בינונית') === 'גבוהה' && i.status !== 'נבדק תקין'
+    (i) => (i.severity || 'בינונית') === 'גבוהה' && isOpenDevStatus(i.status)
   ).length;
 
   if (openCriticalCount > 0) {
@@ -260,6 +270,7 @@ export function computeExecutiveReportData(params: {
   const inProgress = scopedIssues.filter((i) => i.status === 'בטיפול').length;
   const readyToRetest = scopedIssues.filter((i) => i.status === 'ניתן לבדוק שוב').length;
   const passed = scopedIssues.filter((i) => i.status === 'נבדק תקין').length;
+  const blocked = scopedIssues.filter((i) => i.status === 'חסום לבדיקה').length;
   const pct = (val: number, base = total) => (base > 0 ? Math.round((val / base) * 100) : 0);
 
   const stats: ReportStatusStats = {
@@ -272,6 +283,8 @@ export function computeExecutiveReportData(params: {
     inProgressPct: pct(inProgress),
     readyToRetestPct: pct(readyToRetest),
     passedPct: pct(passed),
+    blocked,
+    blockedPct: pct(blocked),
     handlingOrRetest: inProgress + readyToRetest,
     handlingOrRetestPct: pct(inProgress + readyToRetest)
   };
@@ -280,8 +293,8 @@ export function computeExecutiveReportData(params: {
 
   const severityStats: SeverityStat[] = SEVERITY_ORDER.map((sev) => {
     const matching = scopedIssues.filter((i) => (i.severity || 'בינונית') === sev);
-    const openCount = matching.filter((i) => i.status !== 'נבדק תקין').length;
-    const passedCount = matching.length - openCount;
+    const openCount = matching.filter((i) => isOpenDevStatus(i.status)).length;
+    const passedCount = matching.filter((i) => i.status === 'נבדק תקין').length;
     return {
       severity: sev,
       total: matching.length,
@@ -307,6 +320,7 @@ export function computeExecutiveReportData(params: {
     const sysInProgress = sysIssues.filter((i) => i.status === 'בטיפול').length;
     const sysReady = sysIssues.filter((i) => i.status === 'ניתן לבדוק שוב').length;
     const sysPassed = sysIssues.filter((i) => i.status === 'נבדק תקין').length;
+    const sysBlocked = sysIssues.filter((i) => i.status === 'חסום לבדיקה').length;
     const sysPassedPct = pct(sysPassed, sysTotal);
     const sysReadiness = computeReleaseReadiness(sysIssues, sysPassedPct);
 
@@ -317,10 +331,12 @@ export function computeExecutiveReportData(params: {
       inProgress: sysInProgress,
       readyToRetest: sysReady,
       passed: sysPassed,
+      blocked: sysBlocked,
       openPct: pct(sysOpen, sysTotal),
       inProgressPct: pct(sysInProgress, sysTotal),
       readyToRetestPct: pct(sysReady, sysTotal),
       passedPct: sysPassedPct,
+      blockedPct: pct(sysBlocked, sysTotal),
       openCriticalCount: sysReadiness.openCriticalCount,
       openHighCount: sysReadiness.openHighCount,
       readiness: sysReadiness.status
@@ -330,7 +346,7 @@ export function computeExecutiveReportData(params: {
   const openHighPriorityIssues = scopedIssues
     .filter((i) => {
       const sev = i.severity || 'בינונית';
-      return i.status !== 'נבדק תקין' && (sev === 'קריטית' || sev === 'גבוהה');
+      return isOpenDevStatus(i.status) && (sev === 'קריטית' || sev === 'גבוהה');
     })
     .sort((a, b) => {
       const sevA = (a.severity || 'בינונית') === 'קריטית' ? 0 : 1;
@@ -344,8 +360,8 @@ export function computeExecutiveReportData(params: {
 
   // Extract visual samples (valid images/videos), prioritizing open high-priority items first
   const mediaCandidates = [...scopedIssues].sort((a, b) => {
-    const openA = a.status !== 'נבדק תקין' ? 0 : 1;
-    const openB = b.status !== 'נבדק תקין' ? 0 : 1;
+    const openA = isOpenDevStatus(a.status) ? 0 : 1;
+    const openB = isOpenDevStatus(b.status) ? 0 : 1;
     if (openA !== openB) return openA - openB;
     const sevRank = (s?: StdSeverity) =>
       s === 'קריטית' ? 0 : s === 'גבוהה' ? 1 : s === 'בינונית' ? 2 : 3;
@@ -480,6 +496,7 @@ export function buildExecutiveSummaryText(params: {
     `סה"כ תסריטים / דיווחים: ${stats.total}`,
     `🟢 נבדק תקין: ${stats.passed} (${stats.passedPct}%)`,
     `🔵 ניתן לבדוק שוב: ${stats.readyToRetest} (${stats.readyToRetestPct}%)`,
+    `🟣 חסום לבדיקה: ${stats.blocked} (${stats.blockedPct}%)`,
     `🟡 בטיפול פיתוח: ${stats.inProgress} (${stats.inProgressPct}%)`,
     `🔴 תקלות פתוחות: ${stats.open} (${stats.openPct}%)`,
     `────────────────────`,
@@ -503,7 +520,7 @@ export function buildExecutiveSummaryText(params: {
     perSystemStats.forEach((s) => {
       const critNote = s.openCriticalCount > 0 ? ` | 🔥 קריטיות פתוחות: ${s.openCriticalCount}` : '';
       lines.push(
-        `• ${s.system}: סה"כ ${s.total} | תקין: ${s.passed} (${s.passedPct}%) | לבדיקה חוזרת: ${s.readyToRetest} | בטיפול: ${s.inProgress} | פתוח: ${s.open}${critNote}`
+        `• ${s.system}: סה"כ ${s.total} | תקין: ${s.passed} (${s.passedPct}%) | לבדיקה חוזרת: ${s.readyToRetest} | בטיפול: ${s.inProgress} | חסום לבדיקה: ${s.blocked} | פתוח: ${s.open}${critNote}`
       );
     });
   }

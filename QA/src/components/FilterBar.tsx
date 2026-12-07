@@ -375,7 +375,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
 
       {/* Desktop Collapsible Status Summary Cards Strip */}
       {showStatusSummary && (
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 animate-in fade-in">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 animate-in fade-in">
           <button
             type="button"
             onClick={() => onStatusFilterChange('ALL')}

@@ -1,6 +1,6 @@
 export type StdPlatform = 'IOS' | 'אנדרואיד' | 'מחשב';
 
-export type StdStatus = 'פתוח' | 'בטיפול' | 'ניתן לבדוק שוב' | 'נבדק תקין';
+export type StdStatus = 'פתוח' | 'בטיפול' | 'ניתן לבדוק שוב' | 'נבדק תקין' | 'חסום לבדיקה';
 
 export type StdSeverity = 'קריטית' | 'גבוהה' | 'בינונית' | 'נמוכה';
 
@@ -109,7 +109,15 @@ export interface SyncStatusInfo {
 
 export const PLATFORMS: StdPlatform[] = ['מחשב', 'IOS', 'אנדרואיד'];
 
-export const STATUSES: StdStatus[] = ['פתוח', 'בטיפול', 'ניתן לבדוק שוב', 'נבדק תקין'];
+export const STATUSES: StdStatus[] = ['פתוח', 'בטיפול', 'ניתן לבדוק שוב', 'נבדק תקין', 'חסום לבדיקה'];
+
+/**
+ * תקלה "פתוחה למפתח" = לא נבדק תקין ולא חסום לבדיקה.
+ * תסריט "חסום לבדיקה" אינו באג פתוח של מפתח (תלות בבאג אחר / חוסר משתמש או סביבה) ולכן אינו נספר כתקלה פתוחה.
+ */
+export function isOpenDevStatus(status: StdStatus | string | undefined | null): boolean {
+  return status !== 'נבדק תקין' && status !== 'חסום לבדיקה';
+}
 
 export const SEVERITIES: StdSeverity[] = ['קריטית', 'גבוהה', 'בינונית', 'נמוכה'];
 
@@ -207,6 +215,16 @@ export const STATUS_CONFIG: Record<
     cardAccent: 'border-r-4 border-r-emerald-500',
     activeRing: 'ring-emerald-500/30 dark:ring-emerald-500/40',
     solidBg: 'bg-emerald-600 text-white'
+  },
+  'חסום לבדיקה': {
+    label: 'חסום לבדיקה',
+    bgBadge: 'bg-violet-50 hover:bg-violet-100/80 dark:bg-violet-950/70 dark:hover:bg-violet-900/60',
+    textBadge: 'text-violet-700 dark:text-violet-300',
+    borderBadge: 'border-violet-200 dark:border-violet-800',
+    dotColor: 'bg-violet-500 dark:bg-violet-400',
+    cardAccent: 'border-r-4 border-r-violet-500 dark:border-r-violet-400',
+    activeRing: 'ring-violet-500/30 dark:ring-violet-500/40',
+    solidBg: 'bg-violet-600 dark:bg-violet-600 text-white'
   }
 };
 

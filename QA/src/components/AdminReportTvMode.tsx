@@ -293,7 +293,8 @@ export const AdminReportTvMode: React.FC<AdminReportTvModeProps> = ({
       { label: 'נבדק תקין', count: data.stats.passed, color: '#10b981' },
       { label: 'ניתן לבדוק שוב', count: data.stats.readyToRetest, color: '#38bdf8' },
       { label: 'בטיפול', count: data.stats.inProgress, color: '#f59e0b' },
-      { label: 'פתוח', count: data.stats.open, color: '#f43f5e' }
+      { label: 'פתוח', count: data.stats.open, color: '#f43f5e' },
+      { label: 'חסום לבדיקה', count: data.stats.blocked, color: '#8b5cf6' }
     ];
     let acc = 0;
     return raw.map((seg) => {
@@ -549,6 +550,13 @@ export const AdminReportTvMode: React.FC<AdminReportTvModeProps> = ({
                     </span>
                     <span className="font-mono tabular-nums">{data.stats.open}</span>
                   </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-2">
+                      <span className="w-3 h-3 rounded-full bg-violet-500" />
+                      <span>חסום לבדיקה</span>
+                    </span>
+                    <span className="font-mono tabular-nums">{data.stats.blocked}</span>
+                  </div>
                 </div>
               </div>
 
@@ -726,6 +734,9 @@ export const AdminReportTvMode: React.FC<AdminReportTvModeProps> = ({
                     {sys.open > 0 && (
                       <div style={{ width: `${sys.openPct}%` }} className="bg-rose-500 h-full" />
                     )}
+                    {sys.blocked > 0 && (
+                      <div style={{ width: `${sys.blockedPct}%` }} className="bg-violet-500 h-full" />
+                    )}
                   </div>
 
                   <div className={`flex items-center justify-between text-xs lg:text-sm font-bold ${mutedText}`}>
@@ -733,6 +744,7 @@ export const AdminReportTvMode: React.FC<AdminReportTvModeProps> = ({
                     <span className="text-sky-400">לבדיקה חוזרת: {sys.readyToRetest}</span>
                     <span className="text-amber-500">בטיפול: {sys.inProgress}</span>
                     <span className="text-rose-500">פתוח: {sys.open}</span>
+                    {sys.blocked > 0 && <span className="text-violet-400">חסום: {sys.blocked}</span>}
                   </div>
                 </div>
               ))}
