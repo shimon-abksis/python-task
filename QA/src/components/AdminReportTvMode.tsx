@@ -335,7 +335,7 @@ export const AdminReportTvMode: React.FC<AdminReportTvModeProps> = ({
 
   const surfaceCard = isDark
     ? 'bg-slate-900/75 border-slate-800/90 backdrop-blur-md'
-    : 'bg-white/95 border-slate-200/90 shadow-sm';
+    : 'bg-white border-slate-200 shadow-sm';
 
   const mutedText = isDark ? 'text-slate-400' : 'text-slate-500';
   const strongText = isDark ? 'text-white' : 'text-slate-900';
@@ -351,15 +351,18 @@ export const AdminReportTvMode: React.FC<AdminReportTvModeProps> = ({
       className={`fixed inset-0 z-[70] w-screen h-screen overflow-hidden overscroll-none flex flex-col select-none transition-colors duration-300 ${
         isDark
           ? 'bg-[#050a14] text-white'
-          : 'bg-gradient-to-br from-slate-50 via-blue-50/40 to-indigo-50/60 text-slate-900'
+          : 'bg-[#f4f7fc] bg-gradient-to-br from-[#f8fafc] via-[#f1f6fd] to-[#eef2ff] text-slate-900'
       }`}
       style={
         isDark
           ? {
+              backgroundColor: '#050a14',
               backgroundImage:
                 'radial-gradient(ellipse 80% 55% at 85% 0%, rgba(37, 99, 235, 0.22), transparent 65%), radial-gradient(ellipse 70% 50% at 10% 100%, rgba(14, 165, 233, 0.14), transparent 60%)'
             }
-          : undefined
+          : {
+              backgroundColor: '#f4f7fc'
+            }
       }
       role="dialog"
       aria-modal="true"
@@ -370,7 +373,7 @@ export const AdminReportTvMode: React.FC<AdminReportTvModeProps> = ({
         className={`flex items-center justify-between gap-4 px-6 lg:px-12 py-3.5 border-b shrink-0 ${
           isDark
             ? 'bg-slate-950/70 border-slate-800/80 backdrop-blur-md'
-            : 'bg-white/85 border-slate-200/90 backdrop-blur-md'
+            : 'bg-white border-slate-200'
         }`}
       >
         <div className="flex items-center gap-3 min-w-0">
@@ -574,7 +577,7 @@ export const AdminReportTvMode: React.FC<AdminReportTvModeProps> = ({
                   className={`rounded-3xl border p-5 lg:p-7 flex flex-col justify-between ${
                     isDark
                       ? 'bg-emerald-950/35 border-emerald-500/35'
-                      : 'bg-emerald-50/80 border-emerald-200'
+                      : 'bg-emerald-50 border-emerald-200'
                   }`}
                 >
                   <div className="flex items-center justify-between">
@@ -595,7 +598,7 @@ export const AdminReportTvMode: React.FC<AdminReportTvModeProps> = ({
                   className={`rounded-3xl border p-5 lg:p-7 flex flex-col justify-between ${
                     isDark
                       ? 'bg-amber-950/30 border-amber-500/35'
-                      : 'bg-amber-50/80 border-amber-200'
+                      : 'bg-amber-50 border-amber-200'
                   }`}
                 >
                   <div className="flex items-center justify-between">
@@ -800,7 +803,7 @@ export const AdminReportTvMode: React.FC<AdminReportTvModeProps> = ({
                             isCrit
                               ? isDark
                                 ? 'bg-rose-950/35 border-rose-500/40'
-                                : 'bg-rose-50/90 border-rose-200'
+                                : 'bg-rose-50 border-rose-200'
                               : isDark
                               ? 'bg-slate-800/70 border-slate-700/80'
                               : 'bg-slate-50 border-slate-200'
@@ -1043,7 +1046,7 @@ export const AdminReportTvMode: React.FC<AdminReportTvModeProps> = ({
           className={`flex items-center gap-2 sm:gap-2.5 px-3.5 py-2 rounded-full border shadow-2xl backdrop-blur-xl ${
             isDark
               ? 'bg-slate-900/90 border-slate-700/80 text-white'
-              : 'bg-white/95 border-slate-200 text-slate-800'
+              : 'bg-white border-slate-200 text-slate-800'
           }`}
         >
           {/* Prev / Dots / Next (RTL: Right = Prev, Left = Next) */}
