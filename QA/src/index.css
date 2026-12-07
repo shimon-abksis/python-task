@@ -438,3 +438,24 @@ html.dark .mobile-table-scrollbar::-webkit-scrollbar-thumb {
 html.dark .mobile-table-scrollbar::-webkit-scrollbar-thumb:hover {
   background: #a5b4fc;
 }
+
+@keyframes tzvTvProgress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.tzv-tv-progress-bar {
+  transform-origin: right center;
+  animation: tzvTvProgress 12s linear forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tzv-tv-progress-bar {
+    animation: none;
+    transform: scaleX(1);
+  }
+}

@@ -196,6 +196,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
 
   return (
     <div
+      data-tzv-lightbox="open"
       className="fixed inset-0 z-[80] flex flex-col bg-slate-950/95 backdrop-blur-md select-none overflow-hidden overscroll-none"
       dir="rtl"
     >
