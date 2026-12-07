@@ -26,6 +26,25 @@ interface LightboxModalProps {
   onClose: () => void;
 }
 
+const DIRECT_STREAM_TIMEOUT_MS = 4000;
+
+function dataUrlToVideoBlobUrl(dataUrl: string): string | null {
+  try {
+    const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/i);
+    if (!match) return null;
+    const mime = match[1];
+    const binStr = atob(match[2].replace(/\s+/g, ''));
+    const bytes = new Uint8Array(binStr.length);
+    for (let i = 0; i < binStr.length; i++) {
+      bytes[i] = binStr.charCodeAt(i);
+    }
+    const blob = new Blob([bytes], { type: mime });
+    return URL.createObjectURL(blob);
+  } catch {
+    return null;
+  }
+}
+
 export const LightboxModal: React.FC<LightboxModalProps> = ({
   images,
   initialIndex,
@@ -42,6 +61,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
   const [streamAttemptIndex, setStreamAttemptIndex] = useState(0);
   const [videoLoading, setVideoLoading] = useState(false);
   const [isPlayerFullscreen, setIsPlayerFullscreen] = useState(false);
+  const [inlineBlobUrl, setInlineBlobUrl] = useState<string | null>(null);
 
   const dragStartRef = useRef({ x: 0, y: 0 });
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -88,6 +108,43 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
     setStreamAttemptIndex(0);
     setVideoLoading(isVideo);
   }, [currentIndex, isVideo]);
+
+  // Convert inline data:video/... to a temporary Blob URL for smooth iOS Safari / Android playback & seeking
+  useEffect(() => {
+    if (!isDirectVideo || !currentSrc.startsWith('data:video/')) {
+      setInlineBlobUrl(null);
+      return;
+    }
+    const blobUrl = dataUrlToVideoBlobUrl(currentSrc);
+    setInlineBlobUrl(blobUrl);
+    return () => {
+      if (blobUrl) {
+        try {
+          URL.revokeObjectURL(blobUrl);
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [isDirectVideo, currentSrc]);
+
+  // 4-second watchdog timeout for direct stream URLs: if stalled without error, auto-advance to next URL / iframe fallback
+  useEffect(() => {
+    if (!isCloudVideo || !activeDirectStreamUrl || !videoLoading) return;
+    const timer = window.setTimeout(() => {
+      setStreamAttemptIndex((prev) => prev + 1);
+    }, DIRECT_STREAM_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [isCloudVideo, activeDirectStreamUrl, videoLoading, streamAttemptIndex]);
+
+  // Safety timeout for iframe fallback loading spinner so it never stays stuck visually
+  useEffect(() => {
+    if (!useIframeFallback || !videoLoading) return;
+    const timer = window.setTimeout(() => {
+      setVideoLoading(false);
+    }, 3500);
+    return () => window.clearTimeout(timer);
+  }, [useIframeFallback, videoLoading]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -261,7 +318,9 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
   if (!currentInfo || !currentSrc) return null;
 
   const itemTypeLabel = isVideo ? 'סרטון' : isGif ? 'GIF' : 'תמונה';
-  const directVideoSrc = isDirectVideo ? currentSrc : activeDirectStreamUrl || '';
+  const directVideoSrc = isDirectVideo
+    ? inlineBlobUrl || currentSrc
+    : activeDirectStreamUrl || '';
 
   return (
     <div
@@ -484,7 +543,15 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
                 controls
                 playsInline
                 autoPlay
-                preload="auto"
+                preload="metadata"
+                onLoadedMetadata={(e) => {
+                  setVideoLoading(false);
+                  // Gently attempt playback without getting stuck if mobile browser blocks autoplay
+                  const playPromise = e.currentTarget.play?.();
+                  if (playPromise && typeof playPromise.catch === 'function') {
+                    playPromise.catch(() => {});
+                  }
+                }}
                 onLoadedData={() => setVideoLoading(false)}
                 onCanPlay={() => setVideoLoading(false)}
                 onError={() => {

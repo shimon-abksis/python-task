@@ -645,64 +645,74 @@ export function resolveUploadedDriveMediaUrl(
   return { safeUrl, fileId, thumbnailUrl: safeUrl || undefined };
 }
 
-function postTextWithUploadProgress(
+/**
+ * שולח POST בבקשת CORS פשוטה (fetch + text/plain ללא XHR upload listener כדי שלא תישלח בקשת OPTIONS שנדחית ע"י Apps Script),
+ * ומדווח התקדמות חלקה מבוססת-שלבים (uploading עד ~90% -> processing -> 100%).
+ */
+async function postTextWithStagedProgress(
   url: string,
   bodyStr: string,
   onProgress?: (progress: GoogleDriveUploadProgress) => void
 ): Promise<{ ok: boolean; status: number; text: string }> {
-  if (typeof XMLHttpRequest === 'undefined') {
-    return fetch(url, {
+  let timer: ReturnType<typeof setInterval> | null = null;
+
+  if (onProgress) {
+    // Estimate expected upload duration gently from payload size (min 2.5s, max 18s)
+    const payloadMb = Math.max(0.5, bodyStr.length / (1024 * 1024));
+    const estimatedMs = Math.min(18_000, Math.max(2_500, payloadMb * 850));
+    const startedAt = Date.now();
+    let currentPct = 4;
+    onProgress({ percent: currentPct, phase: 'uploading' });
+
+    timer = setInterval(() => {
+      const elapsed = Date.now() - startedAt;
+      const ratio = elapsed / estimatedMs;
+      // Smooth asymptotic curve approaching 90%, then transitions to processing (~95%)
+      if (ratio < 1.15) {
+        const target = Math.min(90, Math.round(4 + 86 * (1 - Math.exp(-2.1 * ratio))));
+        if (target > currentPct) {
+          currentPct = target;
+          onProgress({ percent: currentPct, phase: 'uploading' });
+        }
+      } else if (currentPct < 95) {
+        currentPct = Math.min(95, currentPct + 1);
+        onProgress({
+          percent: currentPct,
+          phase: currentPct >= 92 ? 'processing' : 'uploading'
+        });
+      }
+    }, 220);
+  }
+
+  try {
+    const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: bodyStr,
       redirect: 'follow'
-    }).then(async (res) => ({
+    });
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+    onProgress?.({ percent: 97, phase: 'processing' });
+    const text = await res.text();
+    onProgress?.({ percent: 100, phase: 'processing' });
+    return {
       ok: res.ok,
       status: res.status,
-      text: await res.text()
-    }));
-  }
-
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', url, true);
-    xhr.setRequestHeader('Content-Type', 'text/plain;charset=utf-8');
-
-    if (xhr.upload && onProgress) {
-      xhr.upload.onprogress = (ev: ProgressEvent) => {
-        if (ev.lengthComputable && ev.total > 0) {
-          const rawPct = Math.round((ev.loaded / ev.total) * 95);
-          const percent = Math.max(1, Math.min(95, rawPct));
-          onProgress({
-            percent,
-            phase: percent >= 95 ? 'processing' : 'uploading'
-          });
-        }
-      };
-      xhr.upload.onload = () => {
-        onProgress({ percent: 96, phase: 'processing' });
-      };
-    }
-
-    xhr.onload = () => {
-      onProgress?.({ percent: 100, phase: 'processing' });
-      resolve({
-        ok: xhr.status >= 200 && xhr.status < 300,
-        status: xhr.status,
-        text: xhr.responseText || ''
-      });
+      text
     };
-
-    xhr.onerror = () => reject(new Error('שגיאת תקשורת בעת העלאת הקובץ'));
-    xhr.onabort = () => reject(new Error('ההעלאה בוטלה'));
-    xhr.ontimeout = () => reject(new Error('חלף הזמן המותר להעלאת הקובץ'));
-    xhr.send(bodyStr);
-  });
+  } finally {
+    if (timer) {
+      clearInterval(timer);
+    }
+  }
 }
 
 /**
  * מעלה מדיה בודדת (תמונה, GIF מונפש או סרטון קצר ב-Base64) לענן
- * עם תמיכה במעקב התקדמות אמיתי (XMLHttpRequest + xhr.upload.onprogress) ושלב עיבוד.
+ * עם בקשת fetch פשוטה ללא CORS preflight ומעקב התקדמות חלק מבוסס-שלבים.
  */
 export async function uploadMediaToGoogleDriveDetailed(
   dataUrl: string,
@@ -737,8 +747,7 @@ export async function uploadMediaToGoogleDriveDetailed(
       mediaType: inputKind
     });
 
-    meta?.onProgress?.({ percent: 2, phase: 'uploading' });
-    const res = await postTextWithUploadProgress(
+    const res = await postTextWithStagedProgress(
       scriptUrl,
       JSON.stringify(reqBody),
       meta?.onProgress

@@ -53,6 +53,7 @@ import {
 } from '../utils/csvImportUtils';
 import { PlatformIcon } from './IssueCard';
 import { ScreenshotAnnotatorModal } from './ScreenshotAnnotatorModal';
+import { LightboxModal } from './LightboxModal';
 import { useModalUx } from '../utils/modalViewportAndBack';
 
 interface IssueFormModalProps {
@@ -156,6 +157,7 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
     editingIssue?.screenshots || []
   );
   const [annotatingIndex, setAnnotatingIndex] = useState<number | null>(null);
+  const [previewMediaIndex, setPreviewMediaIndex] = useState<number | null>(null);
   const [initialComment, setInitialComment] = useState('');
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
@@ -570,50 +572,66 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-xs modal-backdrop-safe overflow-hidden overscroll-none"
       dir="rtl"
     >
-      <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-2xl my-auto modal-card-safe flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-        {/* Modal Header */}
-        <div className="flex items-center justify-between gap-2 px-3.5 sm:px-6 py-3 sm:py-4 bg-slate-900 dark:bg-slate-950 text-white border-b border-slate-800 shrink-0">
-          <div>
-            <h2 className="text-base sm:text-lg font-extrabold">
-              {isEditing
-                ? `עריכת תקלה - תסריט #${editingIssue?.testCaseId}`
-                : activeMode === 'csv'
-                ? 'ייבוא תסריטי בדיקה מאקסל / CSV'
-                : 'דיווח תקלה חדשה'}
-            </h2>
-            <p className="text-xs text-slate-300 dark:text-slate-400 mt-0.5">
+      <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200/90 dark:border-slate-800 w-full max-w-2xl my-auto modal-card-safe flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+        {/* Modern Light / Dark-Glass Modal Header */}
+        <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 sm:py-4 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md text-slate-900 dark:text-white border-b border-slate-200/80 dark:border-slate-800 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-sm shadow-blue-600/20 shrink-0">
               {activeMode === 'csv' ? (
-                'העלה קובץ CSV מאקסל כדי להוסיף מספר תסריטי בדיקה או תקלות בבת אחת'
+                <FileSpreadsheet className="w-4 h-4" />
+              ) : (
+                <Sparkles className="w-4 h-4" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-lg font-black tracking-tight text-slate-900 dark:text-white truncate">
+                {isEditing
+                  ? `עריכת תקלה - תסריט #${editingIssue?.testCaseId}`
+                  : activeMode === 'csv'
+                  ? 'ייבוא תסריטי בדיקה מאקסל / CSV'
+                  : 'דיווח תקלה חדשה'}
+              </h2>
+              {activeMode === 'csv' ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                  העלה קובץ CSV מאקסל להוספת מספר תסריטי בדיקה בבת אחת
+                </p>
               ) : (
                 <>
-                  להדבקת צילום מסך לחץ{' '}
-                  <kbd className="px-1.5 py-0.5 rounded bg-slate-800 dark:bg-slate-800 text-indigo-300 font-mono">
-                    Ctrl + V
-                  </kbd>{' '}
-                  במקלדת או לחץ על כפתור "הדבק מהלוח" למטה
+                  <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    להדבקת צילום מסך לחץ{' '}
+                    <kbd className="px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-indigo-600 dark:text-sky-400 font-mono text-[11px]">
+                      Ctrl + V
+                    </kbd>{' '}
+                    במקלדת או צרף מדיה למטה
+                  </p>
+                  <p className="sm:hidden text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    מלא את פרטי התקלה וצרף צילום מסך או סרטון
+                  </p>
                 </>
               )}
-            </p>
+            </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+            className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white flex items-center justify-center transition cursor-pointer shrink-0"
+            aria-label="סגור"
+            title="סגור (Esc)"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Mode Tabs inside New Issue Modal: Single Issue vs Excel/CSV Import */}
         {canShowCsvImport && (
-          <div className="px-5 sm:px-6 pt-3.5 pb-2 bg-slate-50/80 dark:bg-slate-900/80 border-b border-slate-200/80 dark:border-slate-800 shrink-0">
-            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800">
+          <div className="px-4 sm:px-6 pt-3 pb-2.5 bg-slate-50/70 dark:bg-slate-950/40 border-b border-slate-200/75 dark:border-slate-800 shrink-0">
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-200/65 dark:bg-slate-800/90">
               <button
                 type="button"
                 onClick={() => setActiveMode('single')}
-                className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs sm:text-sm font-extrabold transition cursor-pointer ${
+                className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs sm:text-sm font-extrabold transition cursor-pointer ${
                   activeMode === 'single'
-                    ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs'
+                    ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-sky-300 shadow-xs'
                     : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
@@ -623,7 +641,7 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveMode('csv')}
-                className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs sm:text-sm font-extrabold transition cursor-pointer ${
+                className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs sm:text-sm font-extrabold transition cursor-pointer ${
                   activeMode === 'csv'
                     ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 shadow-xs'
                     : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -1047,8 +1065,11 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
               />
 
               <div className="flex flex-col items-center justify-center gap-3">
-                <div className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200">
+                <div className="hidden sm:block text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200">
                   הדבק צילום מסך מהלוח (<kbd className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-slate-100 font-mono text-xs">Ctrl + V</kbd>), גרור תמונה / GIF / וידאו או השתמש בכפתורים:
+                </div>
+                <div className="sm:hidden text-xs font-bold text-slate-800 dark:text-slate-200">
+                  צרף צילום מסך, GIF או סרטון מהגלריה:
                 </div>
 
                 {/* Live Screen Recording Banner */}
@@ -1175,7 +1196,7 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
               </div>
             </div>
 
-            {/* Pasted / Uploaded Screenshots & Videos Preview */}
+            {/* Pasted / Uploaded Screenshots & Videos Preview (Click to Preview / Play before Publishing!) */}
             {screenshots.length > 0 && (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-3">
                 {screenshots.map((src, idx) => {
@@ -1184,25 +1205,38 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
                   return (
                     <div
                       key={idx}
-                      className="relative group/img rounded-xl bg-slate-900 border border-slate-200 dark:border-slate-700 h-36 p-1.5 flex items-center justify-center overflow-hidden"
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setPreviewMediaIndex(idx)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setPreviewMediaIndex(idx);
+                        }
+                      }}
+                      title={isVid ? 'לחץ לניגון תצוגה מקדימה של הסרטון' : 'לחץ להגדלת צילום המסך'}
+                      className="relative group/img rounded-2xl bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-blue-500 h-36 p-1.5 flex items-center justify-center overflow-hidden cursor-pointer transition shadow-2xs"
                     >
                       <MediaThumbnail
                         src={src}
                         alt={isVid ? `סרטון ${idx + 1}` : `צילום מסך ${idx + 1}`}
-                        className="w-full h-full rounded"
+                        className="w-full h-full rounded-xl"
                         showBadge={!isVid}
                       />
                       <div className="absolute top-2 left-2 right-2 flex items-center justify-between gap-1 z-10">
                         {isVid ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-950/85 border border-white/20 text-white text-[11px] font-bold shadow">
+                          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-950/85 border border-white/20 text-white text-[11px] font-bold shadow pointer-events-none">
                             <Film className="w-3 h-3 text-sky-400" />
                             <span>וידאו</span>
                           </span>
                         ) : (
                           <button
                             type="button"
-                            onClick={() => setAnnotatingIndex(idx)}
-                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600/95 hover:bg-indigo-700 text-white text-[11px] font-bold shadow transition cursor-pointer"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setAnnotatingIndex(idx);
+                            }}
+                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600/95 hover:bg-blue-700 text-white text-[11px] font-bold shadow transition cursor-pointer"
                             title="צייר חץ, עיגול או הדגשה על צילום המסך"
                           >
                             <PenTool className="w-3 h-3" />
@@ -1212,10 +1246,11 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
 
                         <button
                           type="button"
-                          onClick={() =>
-                            setScreenshots((prev) => prev.filter((_, i) => i !== idx))
-                          }
-                          className="p-1.5 rounded-lg bg-red-600/90 hover:bg-red-700 text-white shadow transition cursor-pointer"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setScreenshots((prev) => prev.filter((_, i) => i !== idx));
+                          }}
+                          className="p-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-700 text-white shadow transition cursor-pointer"
                           title={isVid ? 'הסר סרטון' : 'הסר תמונה'}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1290,6 +1325,16 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
         </form>
         )}
       </div>
+
+      {/* Built-in Pre-Publish Media Preview Lightbox (Video Playback & Image Zoom) */}
+      {previewMediaIndex !== null && screenshots.length > 0 && (
+        <LightboxModal
+          images={screenshots}
+          initialIndex={Math.min(previewMediaIndex, screenshots.length - 1)}
+          title={subject.trim() ? `תצוגה מקדימה - ${subject.trim()}` : 'תצוגה מקדימה של מדיה'}
+          onClose={() => setPreviewMediaIndex(null)}
+        />
+      )}
 
       {/* Built-in Screenshot Annotator Modal (Images only — never videos) */}
       {annotatingIndex !== null &&
