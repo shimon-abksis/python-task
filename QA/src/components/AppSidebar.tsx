@@ -155,9 +155,109 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   );
   const [isAdminSectionOpen, setIsAdminSectionOpen] = useState<boolean>(true);
   const [sidebarSearch, setSidebarSearch] = useState('');
+  const [flyoutSearch, setFlyoutSearch] = useState('');
+  const [railOverlay, setRailOverlay] = useState<
+    | {
+        kind: 'flyout';
+        target: 'systems' | 'admin';
+        top: number;
+        right: number;
+      }
+    | {
+        kind: 'tooltip';
+        id: string;
+        label: string;
+        badge?: string;
+        badgeTone?: 'blue' | 'emerald' | 'amber' | 'rose' | 'slate';
+        top: number;
+        right: number;
+      }
+    | null
+  >(null);
+  const closeOverlayTimerRef = useRef<number | null>(null);
   const desktopSearchInputRef = useRef<HTMLInputElement | null>(null);
   const desktopNewSystemInputRef = useRef<HTMLInputElement | null>(null);
   const mobileNewSystemInputRef = useRef<HTMLInputElement | null>(null);
+
+  const cancelOverlayClose = () => {
+    if (closeOverlayTimerRef.current !== null) {
+      window.clearTimeout(closeOverlayTimerRef.current);
+      closeOverlayTimerRef.current = null;
+    }
+  };
+
+  const closeOverlayImmediately = () => {
+    cancelOverlayClose();
+    setRailOverlay(null);
+    setFlyoutSearch('');
+  };
+
+  const scheduleOverlayClose = (delayMs = 155) => {
+    cancelOverlayClose();
+    closeOverlayTimerRef.current = window.setTimeout(() => {
+      closeOverlayTimerRef.current = null;
+      setRailOverlay(null);
+      setFlyoutSearch('');
+    }, delayMs);
+  };
+
+  const openRailFlyout = (target: 'systems' | 'admin', el: HTMLElement) => {
+    if (isDesktopOpen) return;
+    cancelOverlayClose();
+    const rect = el.getBoundingClientRect();
+    const right = Math.max(8, window.innerWidth - rect.left);
+    const estHeight = target === 'systems' ? (systems.length > 6 ? 375 : 315) : 335;
+    const top = Math.max(64, Math.min(rect.top - 10, window.innerHeight - estHeight - 16));
+    setRailOverlay((prev) => {
+      if (prev?.kind === 'flyout' && prev.target !== target) {
+        setFlyoutSearch('');
+      }
+      return { kind: 'flyout', target, top, right };
+    });
+  };
+
+  const openRailTooltip = (
+    id: string,
+    label: string,
+    el: HTMLElement,
+    badge?: string,
+    badgeTone: 'blue' | 'emerald' | 'amber' | 'rose' | 'slate' = 'slate'
+  ) => {
+    if (isDesktopOpen) return;
+    cancelOverlayClose();
+    const rect = el.getBoundingClientRect();
+    const right = Math.max(8, window.innerWidth - rect.left);
+    const top = Math.max(66, Math.min(rect.top + rect.height / 2, window.innerHeight - 28));
+    setRailOverlay({ kind: 'tooltip', id, label, badge, badgeTone, top, right });
+  };
+
+  useEffect(() => {
+    if (isDesktopOpen) {
+      closeOverlayImmediately();
+    }
+  }, [isDesktopOpen]);
+
+  useEffect(() => {
+    if (!railOverlay) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeOverlayImmediately();
+    };
+    const onViewportChange = () => closeOverlayImmediately();
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onViewportChange);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onViewportChange);
+    };
+  }, [railOverlay]);
+
+  useEffect(() => {
+    return () => {
+      if (closeOverlayTimerRef.current !== null) {
+        window.clearTimeout(closeOverlayTimerRef.current);
+      }
+    };
+  }, []);
 
   // Mobile drawer locks body scroll and closes cleanly on phone Back button / swipe-back
   useModalUx(isMobileOpen, onCloseMobile);
@@ -228,6 +328,12 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     if (!normalizedQuery) return systems;
     return systems.filter((s) => s.toLowerCase().includes(normalizedQuery));
   }, [systems, normalizedQuery]);
+
+  const flyoutFilteredSystems = useMemo(() => {
+    const fq = flyoutSearch.trim().toLowerCase();
+    if (!fq) return systems;
+    return systems.filter((s) => s.toLowerCase().includes(fq));
+  }, [systems, flyoutSearch]);
 
   const matchesSearch = (keywords: string) =>
     !normalizedQuery || keywords.toLowerCase().includes(normalizedQuery);
@@ -699,27 +805,41 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             {showThemeItem && (
               <button
                 type="button"
+                role="switch"
+                aria-checked={theme === 'dark'}
                 onClick={onToggleTheme}
                 className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-white/85 dark:hover:bg-slate-800/80 border border-transparent hover:border-slate-200/70 dark:hover:border-slate-700/60 transition-all cursor-pointer"
               >
                 <span className="flex items-center gap-2.5 min-w-0">
                   <span
-                    className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                    className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
                       theme === 'dark'
-                        ? 'bg-amber-500/15 text-amber-400'
+                        ? 'bg-indigo-500/20 text-amber-300'
                         : 'bg-slate-100 text-slate-600'
                     }`}
                   >
                     {theme === 'dark' ? (
-                      <Sun className="w-4 h-4" aria-hidden="true" />
-                    ) : (
                       <Moon className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <Sun className="w-4 h-4" aria-hidden="true" />
                     )}
                   </span>
-                  <span>{theme === 'dark' ? 'מצב בהיר' : 'מצב כהה'}</span>
+                  <span>מצב כהה</span>
                 </span>
-                <span className="px-2 py-0.5 rounded-full bg-slate-100/90 dark:bg-slate-800 text-[10px] font-bold text-slate-500 dark:text-slate-400">
-                  {theme === 'dark' ? 'לילה' : 'יום'}
+                <span
+                  dir="ltr"
+                  aria-hidden="true"
+                  className={`relative inline-flex items-center w-10 h-[22px] rounded-full p-0.5 transition-colors duration-200 shrink-0 ${
+                    theme === 'dark'
+                      ? 'bg-gradient-to-r from-blue-600 to-indigo-500 shadow-[0_0_10px_rgba(59,130,246,0.45)]'
+                      : 'bg-slate-300/90 dark:bg-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`w-[18px] h-[18px] rounded-full bg-white shadow-sm transform transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      theme === 'dark' ? 'translate-x-[18px]' : 'translate-x-0'
+                    }`}
+                  />
                 </span>
               </button>
             )}
@@ -961,7 +1081,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   );
 
   /**
-   * Collapsed Desktop Icon-Rail (~68px floating card with centered icons + tooltips)
+   * Collapsed Desktop Icon-Rail (~68px Glassy SideBar V7 with soft glass tiles, iOS numeric badges & fixed flyouts/tooltips)
    */
   const renderCollapsedRail = () => (
     <div
@@ -971,22 +1091,34 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       {/* Brand Mini Emblem — clicking in collapsed Icon-Rail expands the sidebar */}
       <button
         type="button"
-        onClick={onExpandDesktop}
+        onClick={() => {
+          closeOverlayImmediately();
+          onExpandDesktop();
+        }}
+        onMouseEnter={(e) => openRailTooltip('brand', 'פתח חלון צד', e.currentTarget)}
+        onMouseLeave={() => scheduleOverlayClose()}
+        onFocus={(e) => openRailTooltip('brand', 'פתח חלון צד', e.currentTarget)}
+        onBlur={() => scheduleOverlayClose()}
         className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 hover:scale-105 active:scale-95 transition-transform cursor-pointer shrink-0"
-        title="פתח חלון צד"
         aria-label="פתח חלון צד"
       >
         <SidebarBrandIcon />
       </button>
 
-      {/* Centered Icon Actions */}
-      <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar w-full flex flex-col items-center gap-1.5 mt-3.5 pb-2">
+      {/* Centered Soft Glassy Icon Tiles */}
+      <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar w-full flex flex-col items-center gap-2 mt-3.5 py-1.5 px-1">
         {/* Search -> Expands sidebar and focuses search input */}
         <button
           type="button"
-          onClick={handleExpandAndFocusSearch}
-          className="w-10 h-10 rounded-xl flex items-center justify-center bg-white/80 dark:bg-slate-800/75 border border-slate-200/80 dark:border-slate-700/70 text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-sky-400 hover:border-blue-300 dark:hover:border-blue-500/50 transition-all cursor-pointer shrink-0"
-          title="חיפוש מערכת או כלי"
+          onClick={() => {
+            closeOverlayImmediately();
+            handleExpandAndFocusSearch();
+          }}
+          onMouseEnter={(e) => openRailTooltip('search', 'חיפוש מערכת או כלי', e.currentTarget)}
+          onMouseLeave={() => scheduleOverlayClose()}
+          onFocus={(e) => openRailTooltip('search', 'חיפוש מערכת או כלי', e.currentTarget)}
+          onBlur={() => scheduleOverlayClose()}
+          className="w-10 h-10 rounded-xl flex items-center justify-center tzv-rail-tile text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-sky-400 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
           aria-label="חיפוש מערכת או כלי"
         >
           <Search className="w-4 h-4" aria-hidden="true" />
@@ -995,48 +1127,69 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         {/* Home */}
         <button
           type="button"
-          onClick={() => onSelectSystem('HOME')}
-          className={`w-10 h-10 rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0 ${
+          onClick={() => {
+            closeOverlayImmediately();
+            onSelectSystem('HOME');
+          }}
+          onMouseEnter={(e) => openRailTooltip('home', 'דף הבית', e.currentTarget)}
+          onMouseLeave={() => scheduleOverlayClose()}
+          onFocus={(e) => openRailTooltip('home', 'דף הבית', e.currentTarget)}
+          onBlur={() => scheduleOverlayClose()}
+          className={`w-10 h-10 rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             !isInSystem
-              ? 'tzv-nav-active text-white'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-white/85 dark:hover:bg-slate-800/80 hover:text-blue-600 dark:hover:text-sky-400'
+              ? 'tzv-nav-active text-white hover:scale-105'
+              : 'tzv-rail-tile text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-sky-400'
           }`}
-          title="דף הבית"
           aria-label="דף הבית"
         >
           <Home className="w-4 h-4" aria-hidden="true" />
         </button>
 
-        {/* Systems -> Expands sidebar & opens systems list */}
+        {/* Systems -> Hover opens Floating Glass Flyout Popover (all visibleSystems); Click expands sidebar */}
         <button
           type="button"
-          onClick={handleExpandAndShowSystems}
-          className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0 ${
-            isInSystem
-              ? 'tzv-nav-active text-white'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-white/85 dark:hover:bg-slate-800/80 hover:text-blue-600 dark:hover:text-sky-400'
+          onClick={() => {
+            closeOverlayImmediately();
+            handleExpandAndShowSystems();
+          }}
+          onMouseEnter={(e) => openRailFlyout('systems', e.currentTarget)}
+          onMouseLeave={() => scheduleOverlayClose()}
+          onFocus={(e) => openRailFlyout('systems', e.currentTarget)}
+          className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+            isInSystem || (railOverlay?.kind === 'flyout' && railOverlay.target === 'systems')
+              ? 'tzv-nav-active text-white hover:scale-105'
+              : 'tzv-rail-tile text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-sky-400'
           }`}
-          title={isInSystem ? `מערכת פעילה: ${activeSystem} — פתח רשימת מערכות` : `המערכות שלי (${systems.length})`}
           aria-label={`המערכות שלי (${systems.length})`}
+          aria-haspopup="menu"
+          aria-expanded={railOverlay?.kind === 'flyout' && railOverlay.target === 'systems'}
         >
           <Layers className="w-4 h-4" aria-hidden="true" />
           {totalUnreadChats > 0 && (
             <span
-              className="absolute top-1.5 left-1.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-slate-900"
-              aria-hidden="true"
-            />
+              className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-mono font-black leading-none flex items-center justify-center ring-2 ring-white dark:ring-[#0e1526] shadow-sm tabular-nums"
+              aria-label={`${totalUnreadChats} הודעות צ׳אט שלא נקראו`}
+            >
+              {totalUnreadChats > 99 ? '99+' : totalUnreadChats}
+            </span>
           )}
         </button>
 
-        <div className="w-7 h-px bg-slate-200/85 dark:bg-slate-700/75 my-1 shrink-0" aria-hidden="true" />
+        <div className="w-7 h-px bg-slate-200/85 dark:bg-slate-700/75 my-0.5 shrink-0" aria-hidden="true" />
 
         {/* AI Agent (MCP) */}
         {onOpenMcpModal && (
           <button
             type="button"
-            onClick={onOpenMcpModal}
-            className="w-10 h-10 rounded-xl flex items-center justify-center text-blue-600 dark:text-sky-400 hover:bg-white/85 dark:hover:bg-slate-800/80 transition-all cursor-pointer shrink-0"
-            title="סוכן AI (MCP)"
+            onClick={() => {
+              closeOverlayImmediately();
+              onOpenMcpModal();
+            }}
+            onMouseEnter={(e) => openRailTooltip('mcp', 'סוכן AI', e.currentTarget, 'MCP', 'blue')}
+            onMouseLeave={() => scheduleOverlayClose()}
+            onFocus={(e) => openRailTooltip('mcp', 'סוכן AI', e.currentTarget, 'MCP', 'blue')}
+            onBlur={() => scheduleOverlayClose()}
+            className="w-10 h-10 rounded-xl flex items-center justify-center tzv-rail-tile text-blue-600 dark:text-sky-400 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
             aria-label="סוכן AI"
           >
             <Bot className="w-4 h-4" aria-hidden="true" />
@@ -1046,13 +1199,35 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         {/* Notifications */}
         <button
           type="button"
-          onClick={onInstallAndNotify}
-          className={`w-10 h-10 rounded-xl flex items-center justify-center hover:bg-white/85 dark:hover:bg-slate-800/80 transition-all cursor-pointer shrink-0 ${
+          onClick={() => {
+            closeOverlayImmediately();
+            onInstallAndNotify();
+          }}
+          onMouseEnter={(e) =>
+            openRailTooltip(
+              'notif',
+              'התראות',
+              e.currentTarget,
+              notificationsEnabled ? 'פעיל' : 'כבוי',
+              notificationsEnabled ? 'emerald' : 'amber'
+            )
+          }
+          onMouseLeave={() => scheduleOverlayClose()}
+          onFocus={(e) =>
+            openRailTooltip(
+              'notif',
+              'התראות',
+              e.currentTarget,
+              notificationsEnabled ? 'פעיל' : 'כבוי',
+              notificationsEnabled ? 'emerald' : 'amber'
+            )
+          }
+          onBlur={() => scheduleOverlayClose()}
+          className={`w-10 h-10 rounded-xl flex items-center justify-center tzv-rail-tile cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             notificationsEnabled
               ? 'text-emerald-600 dark:text-emerald-400'
               : 'text-amber-600 dark:text-amber-400'
           }`}
-          title={`התראות (${notificationsEnabled ? 'פעיל' : 'כבוי'})`}
           aria-label="התראות"
         >
           {notificationsEnabled ? (
@@ -1066,9 +1241,19 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         {canInstallApp && (
           <button
             type="button"
-            onClick={onInstallAppClick}
-            className="w-10 h-10 rounded-xl flex items-center justify-center text-blue-600 dark:text-sky-400 hover:bg-blue-50 dark:hover:bg-blue-500/15 transition-all cursor-pointer shrink-0"
-            title="התקן כאפליקציה (PWA)"
+            onClick={() => {
+              closeOverlayImmediately();
+              onInstallAppClick();
+            }}
+            onMouseEnter={(e) =>
+              openRailTooltip('pwa', 'התקן כאפליקציה', e.currentTarget, 'PWA', 'blue')
+            }
+            onMouseLeave={() => scheduleOverlayClose()}
+            onFocus={(e) =>
+              openRailTooltip('pwa', 'התקן כאפליקציה', e.currentTarget, 'PWA', 'blue')
+            }
+            onBlur={() => scheduleOverlayClose()}
+            className="w-10 h-10 rounded-xl flex items-center justify-center tzv-rail-tile text-blue-600 dark:text-sky-400 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
             aria-label="התקן כאפליקציה"
           >
             <Download className="w-4 h-4" aria-hidden="true" />
@@ -1079,8 +1264,27 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         <button
           type="button"
           onClick={onToggleTheme}
-          className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-600 dark:text-amber-400 hover:bg-white/85 dark:hover:bg-slate-800/80 transition-all cursor-pointer shrink-0"
-          title={theme === 'dark' ? 'עבור למצב בהיר' : 'עבור למצב כהה'}
+          onMouseEnter={(e) =>
+            openRailTooltip(
+              'theme',
+              theme === 'dark' ? 'מצב בהיר' : 'מצב כהה',
+              e.currentTarget,
+              theme === 'dark' ? 'לילה' : 'יום',
+              theme === 'dark' ? 'amber' : 'slate'
+            )
+          }
+          onMouseLeave={() => scheduleOverlayClose()}
+          onFocus={(e) =>
+            openRailTooltip(
+              'theme',
+              theme === 'dark' ? 'מצב בהיר' : 'מצב כהה',
+              e.currentTarget,
+              theme === 'dark' ? 'לילה' : 'יום',
+              theme === 'dark' ? 'amber' : 'slate'
+            )
+          }
+          onBlur={() => scheduleOverlayClose()}
+          className="w-10 h-10 rounded-xl flex items-center justify-center tzv-rail-tile text-slate-600 dark:text-amber-300 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
           aria-label={theme === 'dark' ? 'מצב בהיר' : 'מצב כהה'}
         >
           {theme === 'dark' ? (
@@ -1090,25 +1294,34 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           )}
         </button>
 
-        {/* Admin Tools (Admins only) */}
+        {/* Admin Tools (Admins only) -> Hover opens Floating Admin Glass Flyout Popover */}
         {isAdmin && (
           <button
             type="button"
-            onClick={onOpenAdminToolsModal}
-            className="relative w-10 h-10 rounded-xl flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-sky-400 hover:bg-white/85 dark:hover:bg-slate-800/80 transition-all cursor-pointer shrink-0"
-            title={
-              hasAdminAlert
-                ? `כלי מנהל (${pendingJoinRequestsCount} בקשות הצטרפות ממתינות)`
-                : 'כלי מנהל'
-            }
+            onClick={() => {
+              closeOverlayImmediately();
+              onOpenAdminToolsModal();
+            }}
+            onMouseEnter={(e) => openRailFlyout('admin', e.currentTarget)}
+            onMouseLeave={() => scheduleOverlayClose()}
+            onFocus={(e) => openRailFlyout('admin', e.currentTarget)}
+            className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+              railOverlay?.kind === 'flyout' && railOverlay.target === 'admin'
+                ? 'tzv-nav-active text-white hover:scale-105'
+                : 'tzv-rail-tile text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-sky-400'
+            }`}
             aria-label="כלי מנהל"
+            aria-haspopup="menu"
+            aria-expanded={railOverlay?.kind === 'flyout' && railOverlay.target === 'admin'}
           >
             <ShieldCheck className="w-4 h-4" aria-hidden="true" />
             {hasAdminAlert && (
               <span
-                className="absolute top-1.5 left-1.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-white dark:ring-slate-900 animate-pulse"
-                aria-hidden="true"
-              />
+                className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-mono font-black leading-none flex items-center justify-center ring-2 ring-white dark:ring-[#0e1526] shadow-sm tabular-nums animate-pulse"
+                aria-label={`${pendingJoinRequestsCount} בקשות הצטרפות ממתינות`}
+              >
+                {pendingJoinRequestsCount > 99 ? '99+' : pendingJoinRequestsCount}
+              </span>
             )}
           </button>
         )}
@@ -1119,12 +1332,31 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         <button
           type="button"
           onClick={triggerManualSync}
-          className={`w-9 h-9 rounded-full flex items-center justify-center border transition-all cursor-pointer ${
+          onMouseEnter={(e) =>
+            openRailTooltip(
+              'sync',
+              syncStatus.connected ? 'סנכרון חי' : 'מתחבר…',
+              e.currentTarget,
+              `${syncStatus.onlineCount} מחוברים`,
+              syncStatus.connected ? 'emerald' : 'amber'
+            )
+          }
+          onMouseLeave={() => scheduleOverlayClose()}
+          onFocus={(e) =>
+            openRailTooltip(
+              'sync',
+              syncStatus.connected ? 'סנכרון חי' : 'מתחבר…',
+              e.currentTarget,
+              `${syncStatus.onlineCount} מחוברים`,
+              syncStatus.connected ? 'emerald' : 'amber'
+            )
+          }
+          onBlur={() => scheduleOverlayClose()}
+          className={`w-9 h-9 rounded-full flex items-center justify-center border transition-all cursor-pointer hover:scale-105 ${
             syncStatus.connected
-              ? 'bg-emerald-50/90 dark:bg-emerald-500/15 border-emerald-200/80 dark:border-emerald-500/30 text-emerald-600 dark:text-emerald-400 hover:scale-105'
+              ? 'bg-emerald-50/90 dark:bg-emerald-500/15 border-emerald-200/80 dark:border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
               : 'bg-amber-50/90 dark:bg-amber-500/15 border-amber-200/80 dark:border-amber-500/30 text-amber-600 dark:text-amber-400'
           }`}
-          title={`${syncStatus.connected ? 'סנכרון חי' : 'מתחבר…'} · ${syncStatus.onlineCount} מחוברים — לחץ לרענון`}
           aria-label="סנכרון חי — לחץ לרענון"
         >
           {isSyncSpinning ? (
@@ -1147,9 +1379,19 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
         <button
           type="button"
-          onClick={onOpenProfileModal}
+          onClick={() => {
+            closeOverlayImmediately();
+            onOpenProfileModal();
+          }}
+          onMouseEnter={(e) =>
+            openRailTooltip('profile', currentUserName, e.currentTarget, roleMeta.label, 'blue')
+          }
+          onMouseLeave={() => scheduleOverlayClose()}
+          onFocus={(e) =>
+            openRailTooltip('profile', currentUserName, e.currentTarget, roleMeta.label, 'blue')
+          }
+          onBlur={() => scheduleOverlayClose()}
           className="w-9 h-9 rounded-full bg-gradient-to-br from-blue-600 to-indigo-600 text-white text-xs font-black flex items-center justify-center shadow-sm hover:scale-105 active:scale-95 transition-transform cursor-pointer"
-          title={`פרופיל: ${currentUserName} (${roleMeta.label})`}
           aria-label={`פרופיל: ${currentUserName}`}
         >
           {userInitials}
@@ -1157,6 +1399,336 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       </div>
     </div>
   );
+
+  /**
+   * Fixed-Position Glassy SideBar V7 Overlay (Rendered OUTSIDE overflow containers so it NEVER clips!)
+   * Uses an invisible `pr-3` hover-bridge + 155ms close grace timer for silky pointer transitions.
+   */
+  const renderRailOverlay = () => {
+    if (isDesktopOpen || !railOverlay) return null;
+
+    if (railOverlay.kind === 'tooltip') {
+      const badgeToneClasses: Record<
+        NonNullable<typeof railOverlay.badgeTone>,
+        string
+      > = {
+        blue: 'bg-blue-500/15 text-blue-700 dark:text-sky-300 border-blue-200/70 dark:border-sky-500/30',
+        emerald:
+          'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200/70 dark:border-emerald-500/30',
+        amber:
+          'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-200/70 dark:border-amber-500/30',
+        rose: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200/70 dark:border-rose-500/30',
+        slate:
+          'bg-slate-200/75 dark:bg-slate-700/70 text-slate-600 dark:text-slate-300 border-slate-300/60 dark:border-slate-600/60'
+      };
+
+      return (
+        <div
+          className="hidden lg:block fixed z-40 pointer-events-none pr-3 -translate-y-1/2"
+          style={{ top: railOverlay.top, right: railOverlay.right }}
+          dir="rtl"
+          role="tooltip"
+        >
+          <div className="tzv-glass-flyout tzv-flyout-in inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-white/85 dark:border-slate-700/80 whitespace-nowrap">
+            <span className="text-xs font-extrabold text-slate-800 dark:text-slate-100 rtl-safe">
+              {railOverlay.label}
+            </span>
+            {railOverlay.badge && (
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-extrabold border leading-none tabular-nums ${
+                  badgeToneClasses[railOverlay.badgeTone || 'slate']
+                }`}
+              >
+                {railOverlay.badge}
+              </span>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // Floating Glass Flyout Popover: Systems OR Admin (with invisible pr-3 hover bridge!)
+    return (
+      <div
+        className="hidden lg:block fixed z-40 pr-3"
+        style={{ top: railOverlay.top, right: railOverlay.right }}
+        dir="rtl"
+        onMouseEnter={cancelOverlayClose}
+        onMouseMove={cancelOverlayClose}
+        onFocusCapture={cancelOverlayClose}
+        onMouseLeave={() => scheduleOverlayClose()}
+      >
+        {railOverlay.target === 'systems' ? (
+          <div
+            role="menu"
+            aria-label="בחירה מהירה של מערכת"
+            className="tzv-glass-flyout tzv-flyout-in w-[264px] rounded-2xl border border-white/85 dark:border-slate-700/80 p-2.5 space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2 px-1.5 pb-1.5 border-b border-slate-200/70 dark:border-slate-700/70">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Layers className="w-4 h-4 text-blue-600 dark:text-sky-400 shrink-0" aria-hidden="true" />
+                <span className="text-xs font-black text-slate-800 dark:text-slate-100 truncate">
+                  המערכות שלי
+                </span>
+                <span className="px-1.5 py-0.5 rounded-md bg-slate-100/90 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-mono font-bold tabular-nums">
+                  {systems.length}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  closeOverlayImmediately();
+                  handleExpandAndShowSystems();
+                }}
+                className="p-1 rounded-lg text-slate-400 hover:text-blue-600 dark:hover:text-sky-400 hover:bg-white/80 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                aria-label="הרחב סרגל צד"
+                title="הרחב סרגל צד"
+              >
+                <ChevronsLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* Mini search inside Systems flyout when > 6 authorized systems */}
+            {systems.length > 6 && (
+              <div className="relative">
+                <Search
+                  className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  value={flyoutSearch}
+                  onChange={(e) => setFlyoutSearch(e.target.value)}
+                  placeholder="חיפוש מערכת…"
+                  aria-label="חיפוש מערכת בתפריט הצף"
+                  className="w-full pr-8 pl-7 py-1.5 text-xs rounded-xl border border-slate-200/85 dark:border-slate-700/75 bg-white/85 dark:bg-slate-900/75 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 rtl-safe"
+                />
+                {flyoutSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setFlyoutSearch('')}
+                    aria-label="נקה חיפוש"
+                    className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="max-h-[250px] overflow-y-auto modal-scroll-area space-y-1 pl-0.5">
+              {flyoutFilteredSystems.length === 0 ? (
+                <div className="px-3 py-4 text-center text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+                  לא נמצאו מערכות תואמות
+                </div>
+              ) : (
+                flyoutFilteredSystems.map((sys) => {
+                  const isSelected = activeSystem === sys;
+                  const openCount = systemCounters.openBySys[sys] || 0;
+                  const criticalCount = systemCounters.criticalBySys[sys] || 0;
+                  const unreadChat = unreadChatBySystem[sys] || 0;
+
+                  return (
+                    <button
+                      key={`flyout-sys-${sys}`}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        closeOverlayImmediately();
+                        onSelectSystem(sys);
+                      }}
+                      className={`group w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer text-right ${
+                        isSelected
+                          ? 'tzv-nav-active text-white'
+                          : 'bg-white/75 dark:bg-slate-800/70 hover:bg-white dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200/70 dark:border-slate-700/60 hover:border-blue-300/80 dark:hover:border-sky-500/40'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            isSelected
+                              ? 'bg-white'
+                              : criticalCount > 0
+                              ? 'bg-rose-500'
+                              : openCount > 0
+                              ? 'bg-amber-500'
+                              : 'bg-emerald-500'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate bidi-isolate">{sys}</span>
+                      </span>
+
+                      <span className="flex items-center gap-1.5 shrink-0 tabular-nums">
+                        {unreadChat > 0 && (
+                          <span
+                            className={`w-2 h-2 rounded-full ${
+                              isSelected ? 'bg-amber-300' : 'bg-rose-500'
+                            }`}
+                            title={`${unreadChat} הודעות צ׳אט שלא נקראו`}
+                          />
+                        )}
+                        <span
+                          className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold ${
+                            isSelected
+                              ? 'bg-white/20 text-white'
+                              : openCount > 0
+                              ? 'bg-slate-100 dark:bg-slate-700/80 text-slate-700 dark:text-slate-200'
+                              : 'text-slate-400 dark:text-slate-500'
+                          }`}
+                        >
+                          {openCount}
+                        </span>
+                        <ChevronLeft
+                          className={`w-3 h-3 shrink-0 transition-transform ${
+                            isSelected
+                              ? 'text-white/85'
+                              : 'text-slate-300 dark:text-slate-600 group-hover:text-blue-500 group-hover:-translate-x-0.5'
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        ) : (
+          isAdmin && (
+            <div
+              role="menu"
+              aria-label="קיצורי ניהול מהירים"
+              className="tzv-glass-flyout tzv-flyout-in w-[236px] rounded-2xl border border-white/85 dark:border-slate-700/80 p-2.5 space-y-1.5"
+            >
+              <div className="flex items-center justify-between gap-2 px-1.5 pb-1.5 border-b border-slate-200/70 dark:border-slate-700/70">
+                <div className="flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-sky-400 shrink-0" aria-hidden="true" />
+                  <span className="text-xs font-black text-slate-800 dark:text-slate-100">
+                    ניהול מערכת
+                  </span>
+                </div>
+                {pendingJoinRequestsCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-mono font-black tabular-nums">
+                    {pendingJoinRequestsCount} ממתינות
+                  </span>
+                )}
+              </div>
+
+              <div className="space-y-0.5">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeOverlayImmediately();
+                    onOpenAdminToolsModal();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-white/85 dark:hover:bg-slate-800/80 border border-transparent hover:border-slate-200/70 dark:hover:border-slate-700/60 transition-all cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-sky-400 shrink-0" aria-hidden="true" />
+                    <span>כלי מנהל</span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeOverlayImmediately();
+                    onOpenTeamModal();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-white/85 dark:hover:bg-slate-800/80 border border-transparent hover:border-slate-200/70 dark:hover:border-slate-700/60 transition-all cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Users className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
+                    <span>ניהול חברי צוות</span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeOverlayImmediately();
+                    onOpenJoinRequestsModal();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-white/85 dark:hover:bg-slate-800/80 border border-transparent hover:border-slate-200/70 dark:hover:border-slate-700/60 transition-all cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <UserPlus
+                      className={`w-4 h-4 shrink-0 ${
+                        pendingJoinRequestsCount > 0
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>בקשות הצטרפות</span>
+                  </span>
+                  {pendingJoinRequestsCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-mono font-black tabular-nums animate-pulse">
+                      {pendingJoinRequestsCount}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeOverlayImmediately();
+                    onOpenAdminReport();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-white/85 dark:hover:bg-slate-800/80 border border-transparent hover:border-slate-200/70 dark:hover:border-slate-700/60 transition-all cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <BarChart3 className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
+                    <span>דוח מנהלים</span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeOverlayImmediately();
+                    onOpenArchiveModal();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-white/85 dark:hover:bg-slate-800/80 border border-transparent hover:border-slate-200/70 dark:hover:border-slate-700/60 transition-all cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Archive className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
+                    <span>ארכיון</span>
+                  </span>
+                  {archivedSystems.length > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[10px] font-mono font-bold tabular-nums">
+                      {archivedSystems.length}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeOverlayImmediately();
+                    onOpenDevVaultModal();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-white/85 dark:hover:bg-slate-800/80 border border-transparent hover:border-slate-200/70 dark:hover:border-slate-700/60 transition-all cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Terminal className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
+                    <span>כספת מפתח</span>
+                  </span>
+                </button>
+              </div>
+            </div>
+          )
+        )}
+      </div>
+    );
+  };
 
   return (
     <>
@@ -1171,10 +1743,14 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         {!isDesktopOpen && (
           <button
             type="button"
-            onClick={onExpandDesktop}
+            onClick={() => {
+              closeOverlayImmediately();
+              onExpandDesktop();
+            }}
+            onMouseEnter={(e) => openRailTooltip('expand', 'פתח חלון צד', e.currentTarget)}
+            onMouseLeave={() => scheduleOverlayClose()}
             className="absolute -left-3.5 top-5 z-30 w-7 h-7 rounded-full flex items-center justify-center bg-white dark:bg-slate-800 border border-slate-200/90 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-sky-400 hover:border-blue-300 dark:hover:border-blue-500/50 shadow-md hover:scale-105 active:scale-95 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
             aria-label="פתח חלון צד"
-            title="פתח חלון צד"
           >
             <ChevronsLeft className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -1185,6 +1761,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           {isDesktopOpen ? renderExpandedBody('desktop') : renderCollapsedRail()}
         </div>
       </aside>
+
+      {/* Fixed-Position Floating Glass Flyout Popovers & Pill Tooltips (outside overflow-y-auto!) */}
+      {renderRailOverlay()}
 
       {/* Mobile / Tablet Premium Slide-Over Drawer (< lg) — z-40 strictly below z-50 modals */}
       {isMobileOpen && (
