@@ -3,12 +3,62 @@
  * שומרת על תאימות מלאה אחורה עם issue.screenshots: string[] וחוסמת SVG / javascript: / דומיינים לא מורשים.
  */
 
-export const MAX_VIDEO_DRIVE_BYTES = 25 * 1024 * 1024; // 25MB להעלאה באיכות מקורית לענן
+export const MAX_VIDEO_DRIVE_BYTES = 150 * 1024 * 1024; // 150MB להעלאה באיכות מקורית לענן (Resumable Upload)
+export const LEGACY_BASE64_UPLOAD_MAX_BYTES = 15 * 1024 * 1024; // 15MB מגבלת fallback להעלאת Base64 יחידה
+export const SINGLE_SHOT_GET_MEDIA_MAX_BYTES = 15 * 1024 * 1024; // 15MB לשליפה ישירה בקריאה אחת (GET_MEDIA)
+export const RESUMABLE_UPLOAD_CHUNK_BYTES = 24 * 256 * 1024; // 6MB בדיוק (כפולה של 256KB לפי דרישת Resumable Upload)
+export const MEDIA_DOWNLOAD_CHUNK_BYTES = 6 * 1024 * 1024; // 6MB לכל חתיכת הורדה ב-GET_MEDIA_CHUNK
 export const MAX_GIF_DRIVE_BYTES = 10 * 1024 * 1024; // 10MB ל-GIF בענן
 export const MAX_INLINE_MEDIA_BYTES = 2 * 1024 * 1024; // 2MB fallback מקומי
 export const MAX_SCREEN_RECORDING_SECONDS = 30;
 export const QA_VIDEO_PLAYBACK_RATES = [0.5, 1, 1.5, 2] as const;
 export const VIDEO_CONTROLS_AUTO_HIDE_MS = 2500;
+
+export const ALLOWED_RESUMABLE_UPLOAD_ORIGINS = [
+  'https://tzavman-qa.web.app',
+  'https://tzavman-qa-staging.web.app'
+] as const;
+
+export interface ByteChunkRange {
+  start: number;
+  end: number;
+  size: number;
+}
+
+/**
+ * מאמת כתובת Origin מול allowlist קשיח בלבד (Prod, Pre-Prod ו-localhost לפיתוח).
+ */
+export function isAllowedResumableOrigin(origin: unknown): boolean {
+  if (typeof origin !== 'string') return false;
+  const clean = origin.trim();
+  if (!clean) return false;
+  if ((ALLOWED_RESUMABLE_UPLOAD_ORIGINS as readonly string[]).includes(clean)) {
+    return true;
+  }
+  const localMatch = clean.match(/^http:\/\/(localhost|127\.0\.0\.1)(?::([0-9]{1,5}))?$/);
+  if (!localMatch) return false;
+  if (!localMatch[2]) return true;
+  const port = Number(localMatch[2]);
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
+/**
+ * מחשב חלוקת טווחי בתים (כולל start ו-end) עבור העלאה/הורדה בחתיכות ללא חריגה.
+ */
+export function computeByteChunkRanges(
+  totalBytes: number,
+  chunkSizeBytes: number
+): ByteChunkRange[] {
+  const total = Math.floor(Number(totalBytes) || 0);
+  const step = Math.floor(Number(chunkSizeBytes) || 0);
+  if (total <= 0 || step <= 0) return [];
+  const ranges: ByteChunkRange[] = [];
+  for (let start = 0; start < total; start += step) {
+    const end = Math.min(start + step - 1, total - 1);
+    ranges.push({ start, end, size: end - start + 1 });
+  }
+  return ranges;
+}
 
 export function getNextPlaybackRate(current: number): number {
   const idx = QA_VIDEO_PLAYBACK_RATES.findIndex((r) => Math.abs(r - current) < 0.05);
@@ -433,7 +483,7 @@ export function validateMediaFile(
       if (size > MAX_VIDEO_DRIVE_BYTES) {
         return {
           ok: false,
-          error: `קובץ הווידאו גדול מדי (${formatFileSizeMb(size)}MB). המגבלה המרבית להעלאת סרטון היא 25MB.`
+          error: `קובץ הווידאו גדול מדי (${formatFileSizeMb(size)}MB). המגבלה המרבית להעלאת סרטון היא 150MB.`
         };
       }
       return { ok: true, kind: 'video' };
@@ -442,7 +492,7 @@ export function validateMediaFile(
     if (size > MAX_INLINE_MEDIA_BYTES) {
       return {
         ok: false,
-        error: `קובץ הווידאו (${formatFileSizeMb(size)}MB) חורג ממגבלת 2MB הזמינה כרגע. יש לפנות למנהל המערכת לחיבור אחסון הענן להעלאת סרטונים עד 25MB.`
+        error: `קובץ הווידאו (${formatFileSizeMb(size)}MB) חורג ממגבלת 2MB הזמינה כרגע. יש לפנות למנהל המערכת לחיבור אחסון הענן להעלאת סרטונים עד 150MB.`
       };
     }
     return { ok: true, kind: 'video' };

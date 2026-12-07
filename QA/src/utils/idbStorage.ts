@@ -7,7 +7,9 @@ const MEDIA_CACHE_STORE = 'media_cache';
 const STATE_KEY = 'current_workspace_state';
 const CHATS_KEY = 'system_chat_messages_v1';
 
-export const MEDIA_CACHE_MAX_BYTES = 120 * 1024 * 1024; // 120MB total local video cache cap
+export const MEDIA_CACHE_MAX_BYTES = 250 * 1024 * 1024; // 250MB total local video cache cap
+export const MEDIA_CACHE_MAX_SINGLE_ITEM_BYTES = 150 * 1024 * 1024; // 150MB single video cache cap
+export const MEDIA_CACHE_RAM_MAX_ITEM_BYTES = 30 * 1024 * 1024; // Keep >30MB clips in IndexedDB only to protect JS RAM
 export const MEDIA_CACHE_MAX_ITEMS = 40;
 
 export interface MediaCacheRecord {
@@ -180,7 +182,7 @@ export async function saveMediaBlobToCache(
   mimeType?: string
 ): Promise<void> {
   const cleanId = typeof fileId === 'string' ? fileId.trim() : '';
-  if (!cleanId || !blob || blob.size <= 0) return;
+  if (!cleanId || !blob || blob.size <= 0 || blob.size > MEDIA_CACHE_MAX_SINGLE_ITEM_BYTES) return;
 
   const now = Date.now();
   const record: MediaCacheRecord = {
@@ -192,8 +194,12 @@ export async function saveMediaBlobToCache(
     lastAccessedAt: now
   };
 
-  memoryMediaCache.set(cleanId, record);
-  enforceMemoryCacheLru();
+  if (blob.size <= MEDIA_CACHE_RAM_MAX_ITEM_BYTES) {
+    memoryMediaCache.set(cleanId, record);
+    enforceMemoryCacheLru();
+  } else {
+    memoryMediaCache.delete(cleanId);
+  }
 
   try {
     const db = await openDatabase();
@@ -275,8 +281,10 @@ export async function loadMediaBlobFromCache(
     });
 
     if (record && record.blob && record.blob.size > 0) {
-      memoryMediaCache.set(cleanId, record);
-      enforceMemoryCacheLru();
+      if (record.blob.size <= MEDIA_CACHE_RAM_MAX_ITEM_BYTES) {
+        memoryMediaCache.set(cleanId, record);
+        enforceMemoryCacheLru();
+      }
       return { blob: record.blob, mimeType: record.mimeType || record.blob.type || 'video/mp4' };
     }
   } catch {

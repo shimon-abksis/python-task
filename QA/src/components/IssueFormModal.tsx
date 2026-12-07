@@ -37,13 +37,17 @@ import {
   readImagesFromSystemClipboard
 } from '../utils/imageUtils';
 import {
+  formatFileSizeMb,
   getMediaInfo,
+  isVideoFile,
   isVideoUrl,
   MAX_INLINE_MEDIA_BYTES,
-  MAX_SCREEN_RECORDING_SECONDS
+  MAX_SCREEN_RECORDING_SECONDS,
+  validateMediaFile
 } from '../utils/mediaUtils';
 import {
   getSavedGoogleDriveUrl,
+  uploadMediaFileToGoogleDriveDetailed,
   uploadMediaToGoogleDriveDetailed
 } from '../services/googleDriveService';
 import { saveMediaBlobToCache } from '../utils/idbStorage';
@@ -168,6 +172,8 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
     kind: 'image' | 'gif' | 'video';
     percent: number;
     phase: 'preparing' | 'uploading' | 'processing';
+    loadedBytes?: number;
+    totalBytes?: number;
   } | null>(null);
   const [isRecordingScreen, setIsRecordingScreen] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
@@ -291,11 +297,60 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
     try {
       for (const file of files) {
         try {
-          const guessKind: 'image' | 'gif' | 'video' = file.type.startsWith('video/')
+          const guessKind: 'image' | 'gif' | 'video' = isVideoFile(file)
             ? 'video'
             : file.type === 'image/gif'
             ? 'gif'
             : 'image';
+
+          // For videos with cloud storage connected: validate & stream raw binary chunks directly (up to 150MB, zero Base64 bloat!)
+          if (guessKind === 'video' && hasCloudStorage) {
+            const validation = validateMediaFile(file, { hasGoogleDrive: true });
+            if (!validation.ok) {
+              throw new Error(validation.error);
+            }
+            setMediaUploadProgress({
+              kind: 'video',
+              percent: 1,
+              phase: 'uploading',
+              loadedBytes: 0,
+              totalBytes: file.size
+            });
+            const outcome = await uploadMediaFileToGoogleDriveDetailed(file, {
+              system: system || 'כללי',
+              testCaseId: testCaseId || 'חדש',
+              onProgress: ({ percent, phase, loadedBytes, totalBytes }) => {
+                setMediaUploadProgress({
+                  kind: 'video',
+                  percent,
+                  phase,
+                  loadedBytes,
+                  totalBytes: totalBytes ?? file.size
+                });
+              }
+            });
+            if (outcome.ok && outcome.url) {
+              if (outcome.fileId) {
+                // Save original video Blob into IndexedDB cache immediately -> 0ms full-quality playback!
+                void saveMediaBlobToCache(outcome.fileId, file, file.type || 'video/mp4');
+              }
+              addedItems.push(outcome.url);
+              addedVideoCount++;
+            } else if (file.size <= MAX_INLINE_MEDIA_BYTES) {
+              const { dataUrl } = await processMediaFile(file, { hasGoogleDrive: false });
+              addedItems.push(dataUrl);
+              addedVideoCount++;
+              setClipboardHint(
+                'ההעלאה לענן נכשלה זמנית — הקובץ צורף מקומית ויסונכרן ברקע.'
+              );
+            } else {
+              errors.push(
+                `העלאת הסרטון נכשלה (${outcome.error || 'שגיאת חיבור'}). נסה שוב.`
+              );
+            }
+            continue;
+          }
+
           setMediaUploadProgress({ kind: guessKind, percent: 0, phase: 'preparing' });
           const { dataUrl, kind } = await processMediaFile(file, { hasGoogleDrive: hasCloudStorage });
 
@@ -1158,12 +1213,18 @@ export const IssueFormModal: React.FC<IssueFormModalProps> = ({
                     mediaUploadProgress.phase === 'preparing'
                       ? 8
                       : Math.max(4, Math.min(100, mediaUploadProgress.percent));
+                  const sizeSuffix =
+                    mediaUploadProgress.totalBytes &&
+                    mediaUploadProgress.totalBytes >= 5 * 1024 * 1024 &&
+                    typeof mediaUploadProgress.loadedBytes === 'number'
+                      ? ` (${formatFileSizeMb(mediaUploadProgress.loadedBytes)}MB / ${formatFileSizeMb(mediaUploadProgress.totalBytes)}MB)`
+                      : '';
                   return (
                     <div className="w-full max-w-md rounded-xl bg-indigo-50/90 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 px-3.5 py-2.5 space-y-2 shadow-2xs">
                       <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-indigo-800 dark:text-indigo-200">
                         <span className="inline-flex items-center gap-2">
                           <Loader2 className="w-4 h-4 animate-spin shrink-0 text-indigo-600 dark:text-sky-400" />
-                          <span>{statusLabel}</span>
+                          <span>{statusLabel}{sizeSuffix}</span>
                         </span>
                         <span className="font-mono tabular-nums text-[11px] text-indigo-700 dark:text-sky-300">
                           {mediaUploadProgress.phase === 'preparing' ? '…' : `${barPct}%`}

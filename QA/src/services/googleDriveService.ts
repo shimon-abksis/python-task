@@ -1,13 +1,22 @@
 import { sanitizeMediaUrl } from '../utils/securityUtils.ts';
 import {
+  LEGACY_BASE64_UPLOAD_MAX_BYTES,
+  MAX_VIDEO_DRIVE_BYTES,
+  MEDIA_DOWNLOAD_CHUNK_BYTES,
+  RESUMABLE_UPLOAD_CHUNK_BYTES,
   buildDriveGifUrl,
   buildDriveThumbnailUrl,
   buildDriveVideoPreviewUrl,
+  computeByteChunkRanges,
   extractGoogleDriveFileId,
+  getNormalizedFileMime,
+  isAllowedResumableOrigin,
   isDataUrlGif,
   isDataUrlVideo,
+  isGifFile,
   isInlineDataUrlMedia,
   isValidDriveFileId,
+  isVideoFile,
   normalizeVideoDataUrl
 } from '../utils/mediaUtils.ts';
 import {
@@ -61,6 +70,14 @@ export interface GoogleDriveUploadResult {
 export interface GoogleDriveUploadProgress {
   percent: number;
   phase: 'uploading' | 'processing';
+  loadedBytes?: number;
+  totalBytes?: number;
+}
+
+export interface CloudMediaFetchProgress {
+  percent: number;
+  loadedBytes?: number;
+  totalBytes?: number;
 }
 
 export interface GoogleDriveMediaUploadOutcome {
@@ -88,6 +105,79 @@ var FIREBASE_API_KEY = "${SCRIPT_FIREBASE_API_KEY}";    // מפתח הפרויק
 var FIREBASE_DB_URL = "${SCRIPT_FIREBASE_DB_URL}"; // כתובת Realtime Database של ${SCRIPT_FIREBASE_PROJECT_LABEL}
 var FIREBASE_PROJECT_ID = ""; // אופציונלי עבור Firestore בלבד (או Script Property בשם FIREBASE_PROJECT_ID)
 var TZAVMAN_API_SECRET = "";  // מומלץ להשאיר ריק כאשר אימות Firebase Token פעיל למעלה
+
+var ALLOWED_CLIENT_ORIGINS = [
+  "https://tzavman-qa.web.app",
+  "https://tzavman-qa-staging.web.app"
+];
+
+function isAllowedClientOrigin(origin) {
+  var clean = String(origin || "").trim();
+  if (!clean) return false;
+  for (var i = 0; i < ALLOWED_CLIENT_ORIGINS.length; i++) {
+    if (clean === ALLOWED_CLIENT_ORIGINS[i]) return true;
+  }
+  var localMatch = clean.match(/^http:\\/\\/(localhost|127\\.0\\.0\\.1)(?::([0-9]{1,5}))?$/);
+  if (localMatch) {
+    if (!localMatch[2]) return true;
+    var port = Number(localMatch[2]);
+    return port >= 1 && port <= 65535;
+  }
+  return false;
+}
+
+function isAllowedMediaMimeType(mime) {
+  var clean = String(mime || "").split(";")[0].toLowerCase().trim();
+  return (
+    clean === "video/mp4" ||
+    clean === "video/webm" ||
+    clean === "video/quicktime" ||
+    clean === "image/png" ||
+    clean === "image/jpeg" ||
+    clean === "image/jpg" ||
+    clean === "image/webp" ||
+    clean === "image/gif" ||
+    clean === "image/bmp"
+  );
+}
+
+function getExtensionForMediaMime(mime) {
+  var clean = String(mime || "").split(";")[0].toLowerCase().trim();
+  if (clean === "video/mp4") return "mp4";
+  if (clean === "video/webm") return "webm";
+  if (clean === "video/quicktime") return "mov";
+  if (clean === "image/gif") return "gif";
+  if (clean.indexOf("png") !== -1) return "png";
+  if (clean.indexOf("jpeg") !== -1 || clean.indexOf("jpg") !== -1) return "jpg";
+  return "webp";
+}
+
+function getHeaderCaseInsensitive(headersObj, targetName) {
+  if (!headersObj || typeof headersObj !== "object") return "";
+  var wanted = String(targetName || "").toLowerCase();
+  var keys = Object.keys(headersObj);
+  for (var i = 0; i < keys.length; i++) {
+    if (String(keys[i]).toLowerCase() === wanted) {
+      var val = headersObj[keys[i]];
+      return Array.isArray(val) ? String(val[0] || "") : String(val || "");
+    }
+  }
+  return "";
+}
+
+function isSafeDriveMediaFile(file) {
+  if (!file || file.isTrashed()) return false;
+  var nameLower = String(file.getName() || "").toLowerCase();
+  if (nameLower === "tzavman_auto_backup.json") return false;
+  var mimeLower = String(file.getMimeType() || "").toLowerCase();
+  if (mimeLower.indexOf("video/") === 0 || mimeLower.indexOf("image/") === 0) {
+    return mimeLower.indexOf("svg") === -1;
+  }
+  if (mimeLower === "application/octet-stream" && /\\.(mp4|webm|mov)$/.test(nameLower)) {
+    return true;
+  }
+  return false;
+}
 
 function getConfigProp(propName, fallbackVal) {
   try {
@@ -213,7 +303,11 @@ function verifyFirebaseUserForAction(idToken, action, targetSystem, appCheckToke
     return { ok: true, uid: uid, role: profile.role };
   }
 
-  if (action === "UPLOAD_IMAGE") {
+  if (
+    action === "UPLOAD_IMAGE" ||
+    action === "INIT_RESUMABLE_UPLOAD" ||
+    action === "FINALIZE_UPLOAD"
+  ) {
     if (profile.role === "admin" || profile.allSystems === true) {
       return { ok: true, uid: uid, role: profile.role, allSystems: true, allowedSystems: [] };
     }
@@ -225,7 +319,7 @@ function verifyFirebaseUserForAction(idToken, action, targetSystem, appCheckToke
     return { ok: false, error: "Forbidden: No upload permission for this system" };
   }
 
-  if (action === "GET_MEDIA") {
+  if (action === "GET_MEDIA" || action === "GET_MEDIA_CHUNK") {
     var allowedRead = Array.isArray(profile.allowedSystems) ? profile.allowedSystems : [];
     if (profile.role === "admin" || profile.allSystems === true) {
       return { ok: true, uid: uid, role: profile.role, allSystems: true, allowedSystems: allowedRead };
@@ -466,7 +560,128 @@ function doPost(e) {
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
-    // 4. שליפת וידאו/מדיה באיכות מקורית לנגן המובנה (מאומת Firebase Token + הרשאות מערכת + מוגבל לתיקיית צב מן)
+    // 4. פתיחת סשן העלאה ישירה בחתיכות (Resumable Upload עד 150MB) דרך Drive API v3 עם אימות Origin קשיח
+    if (body.action === "INIT_RESUMABLE_UPLOAD") {
+      var clientOrigin = String(body.clientOrigin || "").trim();
+      if (!isAllowedClientOrigin(clientOrigin)) {
+        return ContentService.createTextOutput(JSON.stringify({
+          ok: false,
+          error: "Forbidden: Client origin not allowed"
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+      var initMime = String(body.mimeType || "video/mp4").split(";")[0].toLowerCase().trim();
+      if (!isAllowedMediaMimeType(initMime)) {
+        return ContentService.createTextOutput(JSON.stringify({
+          ok: false,
+          error: "Forbidden: Unsupported media MIME type"
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+      var initSize = Math.floor(Number(body.fileSize) || 0);
+      var MAX_RESUMABLE_BYTES = 150 * 1024 * 1024;
+      if (initSize <= 0 || initSize > MAX_RESUMABLE_BYTES) {
+        return ContentService.createTextOutput(JSON.stringify({
+          ok: false,
+          code: "TOO_LARGE",
+          error: "File size exceeds 150MB limit"
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+
+      var initExt = getExtensionForMediaMime(initMime);
+      var initBaseName = String(body.fileName || ("סרטון_" + new Date().getTime()))
+        .replace(/[\\\\/:*?"<>|]/g, "_")
+        .trim();
+      if (!initBaseName) initBaseName = "סרטון_" + new Date().getTime();
+      var initFinalName =
+        initBaseName.toLowerCase().slice(-(initExt.length + 1)) === "." + initExt
+          ? initBaseName
+          : initBaseName + "." + initExt;
+
+      var initFolder = getOrCreateSystemFolder(mainFolder, body.system || "כללי");
+      var initRes = UrlFetchApp.fetch(
+        "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,mimeType,size",
+        {
+          method: "post",
+          contentType: "application/json; charset=UTF-8",
+          headers: {
+            Authorization: "Bearer " + ScriptApp.getOAuthToken(),
+            Origin: clientOrigin,
+            "X-Upload-Content-Type": initMime,
+            "X-Upload-Content-Length": String(initSize)
+          },
+          payload: JSON.stringify({
+            name: initFinalName,
+            mimeType: initMime,
+            parents: [initFolder.getId()]
+          }),
+          muteHttpExceptions: true
+        }
+      );
+
+      var initCode = initRes.getResponseCode();
+      var uploadUrl = getHeaderCaseInsensitive(initRes.getAllHeaders(), "location");
+      if (
+        initCode !== 200 ||
+        !uploadUrl ||
+        uploadUrl.indexOf("https://www.googleapis.com/upload/drive/v3/files") !== 0
+      ) {
+        return ContentService.createTextOutput(JSON.stringify({
+          ok: false,
+          error: "Failed to initialize resumable upload (" + initCode + ")"
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+
+      recordAndGetDriveQuota(true);
+      return ContentService.createTextOutput(JSON.stringify({
+        ok: true,
+        uploadUrl: uploadUrl
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // 5. סיום העלאה ישירה: אימות שיוך הקובץ לתיקיית המערכת המורשית והגדרת הרשאת צפייה בקישור
+    if (body.action === "FINALIZE_UPLOAD") {
+      var finFileId = String(body.fileId || "").trim();
+      if (!finFileId || !/^[A-Za-z0-9_-]{10,120}$/.test(finFileId)) {
+        return ContentService.createTextOutput(JSON.stringify({
+          ok: false,
+          error: "Invalid fileId"
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+      var finFile = DriveApp.getFileById(finFileId);
+      if (!isSafeDriveMediaFile(finFile)) {
+        return ContentService.createTextOutput(JSON.stringify({
+          ok: false,
+          error: "Forbidden: Only video/image media files are allowed"
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+      if (!isFileAuthorizedForUser(finFile, mainFolder, authCheck)) {
+        return ContentService.createTextOutput(JSON.stringify({
+          ok: false,
+          error: "Forbidden: No permission to finalize this media file"
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+      finFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      var finMime = String(finFile.getMimeType() || "").toLowerCase();
+      var finIsVideo = body.mediaType === "video" || finMime.indexOf("video/") === 0;
+      var finIsGif = body.mediaType === "gif" || finMime === "image/gif";
+      var finThumbUrl =
+        "https://drive.google.com/thumbnail?id=" + finFileId + "&sz=" + (finIsVideo ? "w800" : "w1600");
+      var finMediaUrl = finIsVideo
+        ? "https://drive.google.com/file/d/" + finFileId + "/preview"
+        : finIsGif
+        ? "https://lh3.googleusercontent.com/d/" + finFileId + "#gif"
+        : finThumbUrl;
+
+      return ContentService.createTextOutput(JSON.stringify({
+        ok: true,
+        fileId: finFileId,
+        imageUrl: finMediaUrl,
+        mediaUrl: finMediaUrl,
+        thumbnailUrl: finThumbUrl,
+        webViewLink: finFile.getUrl()
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // 6. שליפת וידאו/מדיה קטנה (<= 15MB) בקריאה אחת באיכות מקורית (תאימות מלאה אחורה)
     if (body.action === "GET_MEDIA") {
       var reqFileId = String(body.fileId || "").trim();
       if (!reqFileId || !/^[A-Za-z0-9_-]{10,120}$/.test(reqFileId)) {
@@ -486,7 +701,7 @@ function doPost(e) {
       var rawFileMime = String(mediaFile.getMimeType() || "").toLowerCase();
       if (
         mediaNameLower === "tzavman_auto_backup.json" ||
-        (rawFileMime.indexOf("video/") !== 0 && rawFileMime.indexOf("image/") !== 0)
+        !isSafeDriveMediaFile(mediaFile)
       ) {
         return ContentService.createTextOutput(JSON.stringify({
           ok: false,
@@ -500,12 +715,14 @@ function doPost(e) {
         })).setMimeType(ContentService.MimeType.JSON);
       }
       var mediaSize = mediaFile.getSize();
-      var MAX_DIRECT_MEDIA_BYTES = 18 * 1024 * 1024;
+      var MAX_DIRECT_MEDIA_BYTES = 15 * 1024 * 1024;
       if (mediaSize > MAX_DIRECT_MEDIA_BYTES) {
         return ContentService.createTextOutput(JSON.stringify({
           ok: false,
-          code: "TOO_LARGE",
-          error: "Media exceeds direct stream size limit"
+          code: "USE_CHUNKED",
+          totalSize: mediaSize,
+          mimeType: rawFileMime || "video/mp4",
+          error: "Media exceeds single-shot limit; use GET_MEDIA_CHUNK"
         })).setMimeType(ContentService.MimeType.JSON);
       }
       recordAndGetDriveQuota(true);
@@ -518,6 +735,95 @@ function doPost(e) {
         mimeType: mediaMime,
         sizeBytes: mediaSize,
         base64: mediaB64
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // 7. שליפת סרטון גדול בחתיכות (~6MB לכל חתיכה) דרך Drive API v3 עם Range header (עד 150MB ללא חריגת זיכרון)
+    if (body.action === "GET_MEDIA_CHUNK") {
+      var chunkFileId = String(body.fileId || "").trim();
+      if (!chunkFileId || !/^[A-Za-z0-9_-]{10,120}$/.test(chunkFileId)) {
+        return ContentService.createTextOutput(JSON.stringify({
+          ok: false,
+          error: "Invalid fileId"
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+      var chunkFile = DriveApp.getFileById(chunkFileId);
+      if (!isSafeDriveMediaFile(chunkFile)) {
+        return ContentService.createTextOutput(JSON.stringify({
+          ok: false,
+          error: "Forbidden: Only video/image media files are allowed"
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+      if (!isFileAuthorizedForUser(chunkFile, mainFolder, authCheck)) {
+        return ContentService.createTextOutput(JSON.stringify({
+          ok: false,
+          error: "Forbidden: No read permission for this media file"
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+      var totalSize = chunkFile.getSize();
+      var MAX_CHUNKED_MEDIA_BYTES = 150 * 1024 * 1024;
+      if (totalSize <= 0 || totalSize > MAX_CHUNKED_MEDIA_BYTES) {
+        return ContentService.createTextOutput(JSON.stringify({
+          ok: false,
+          code: "TOO_LARGE",
+          totalSize: totalSize,
+          error: "Media exceeds 150MB chunked streaming limit"
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+
+      var MAX_CHUNK_BYTES = 6 * 1024 * 1024;
+      var rangeStart = Math.max(0, Math.floor(Number(body.start) || 0));
+      if (rangeStart >= totalSize) {
+        return ContentService.createTextOutput(JSON.stringify({
+          ok: false,
+          error: "Range start exceeds file size"
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+      var requestedEnd =
+        body.end !== undefined && body.end !== null
+          ? Math.floor(Number(body.end))
+          : rangeStart + MAX_CHUNK_BYTES - 1;
+      var rangeEnd = Math.min(
+        totalSize - 1,
+        Math.max(rangeStart, requestedEnd),
+        rangeStart + MAX_CHUNK_BYTES - 1
+      );
+
+      var rangeRes = UrlFetchApp.fetch(
+        "https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(chunkFileId) + "?alt=media",
+        {
+          method: "get",
+          headers: {
+            Authorization: "Bearer " + ScriptApp.getOAuthToken(),
+            Range: "bytes=" + rangeStart + "-" + rangeEnd
+          },
+          muteHttpExceptions: true
+        }
+      );
+
+      var rangeCode = rangeRes.getResponseCode();
+      if (rangeCode !== 206 && rangeCode !== 200) {
+        return ContentService.createTextOutput(JSON.stringify({
+          ok: false,
+          error: "Failed to fetch media range (" + rangeCode + ")"
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+
+      if (rangeStart === 0) {
+        recordAndGetDriveQuota(true);
+      }
+      var chunkBytes = rangeRes.getContent();
+      var chunkB64 = Utilities.base64Encode(chunkBytes);
+      var chunkMime = String(chunkFile.getMimeType() || "video/mp4");
+      return ContentService.createTextOutput(JSON.stringify({
+        ok: true,
+        fileId: chunkFileId,
+        mimeType: chunkMime,
+        totalSize: totalSize,
+        start: rangeStart,
+        end: rangeStart + chunkBytes.length - 1,
+        chunkBytes: chunkBytes.length,
+        base64: chunkB64
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
@@ -584,8 +890,17 @@ export function setSavedGoogleDriveSecret(secret: string) {
   }
 }
 
+export type GoogleDriveBridgeAction =
+  | 'PING'
+  | 'UPLOAD_IMAGE'
+  | 'SAVE_BACKUP'
+  | 'GET_MEDIA'
+  | 'INIT_RESUMABLE_UPLOAD'
+  | 'FINALIZE_UPLOAD'
+  | 'GET_MEDIA_CHUNK';
+
 export function buildGoogleDriveRequestBody(
-  action: 'PING' | 'UPLOAD_IMAGE' | 'SAVE_BACKUP' | 'GET_MEDIA',
+  action: GoogleDriveBridgeAction,
   extra: Record<string, unknown> = {},
   explicitSecret?: string,
   firebaseIdToken?: string | null,
@@ -604,7 +919,7 @@ export function buildGoogleDriveRequestBody(
 }
 
 export async function buildGoogleDriveRequestBodyAsync(
-  action: 'PING' | 'UPLOAD_IMAGE' | 'SAVE_BACKUP' | 'GET_MEDIA',
+  action: GoogleDriveBridgeAction,
   extra: Record<string, unknown> = {},
   explicitSecret?: string
 ): Promise<Record<string, unknown>> {
@@ -972,26 +1287,569 @@ export type CloudMediaFetchResult =
       error?: string;
     };
 
-export function base64ToMediaBlob(base64: string, mimeType = 'video/mp4'): Blob {
+export function base64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
   const cleanB64 = String(base64 || '').replace(/\s+/g, '');
   const binStr = atob(cleanB64);
-  const bytes = new Uint8Array(binStr.length);
+  const bytes = new Uint8Array(new ArrayBuffer(binStr.length));
   for (let i = 0; i < binStr.length; i++) {
     bytes[i] = binStr.charCodeAt(i);
   }
+  return bytes;
+}
+
+export function base64ToMediaBlob(base64: string, mimeType = 'video/mp4'): Blob {
+  const bytes = base64ToUint8Array(base64);
   const cleanMime = String(mimeType || 'video/mp4').split(';')[0].trim() || 'video/mp4';
   return new Blob([bytes], { type: cleanMime });
 }
 
-const inFlightCloudMediaFetches = new Map<string, Promise<CloudMediaFetchResult>>();
+function readBlobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('שגיאה בקריאת הקובץ'));
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function getSafeExtFromMime(mimeType: string): string {
+  const clean = String(mimeType || '').split(';')[0].toLowerCase().trim();
+  if (clean === 'video/mp4') return 'mp4';
+  if (clean === 'video/webm') return 'webm';
+  if (clean === 'video/quicktime') return 'mov';
+  if (clean === 'image/gif') return 'gif';
+  if (clean.includes('png')) return 'png';
+  if (clean.includes('jpeg') || clean.includes('jpg')) return 'jpg';
+  return 'webp';
+}
 
 /**
- * שולף סרטון/מדיה באיכות מקורית 100% מקאש IndexedDB (0ms) או דרך פעולת GET_MEDIA בענן
- * (בקשת POST פשוטה ללא CORS preflight), ושומר בקאש LRU מקומי להפעלה מיידית בפעמים הבאות.
+ * מעלה Blob/File ישירות לענן בחתיכות בינאריות (Resumable Upload של 6MB לחתיכה)
+ * עם אחוזי התקדמות אמיתיים 0%->100%, אפס דחיסה, וללא המרת קבצים גדולים ל-Base64 בזיכרון.
+ */
+export async function uploadBlobViaResumableSession(
+  blob: Blob,
+  options: {
+    scriptUrl: string;
+    fileName: string;
+    mimeType: string;
+    system: string;
+    inputKind: 'image' | 'gif' | 'video';
+    clientOrigin?: string;
+    chunkSizeBytes?: number;
+    onProgress?: (progress: GoogleDriveUploadProgress) => void;
+    fetchImpl?: typeof fetch;
+  }
+): Promise<
+  | (GoogleDriveMediaUploadOutcome & { ok: true })
+  | {
+      ok: false;
+      canFallbackToLegacy: boolean;
+      reason: 'ORIGIN_NOT_ALLOWED' | 'UNSUPPORTED_ACTION' | 'TOO_LARGE' | 'FORBIDDEN' | 'ERROR';
+      error: string;
+    }
+> {
+  const fetcher = options.fetchImpl || fetch;
+  const origin =
+    options.clientOrigin !== undefined
+      ? options.clientOrigin
+      : typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : '';
+
+  if (!isAllowedResumableOrigin(origin)) {
+    return {
+      ok: false,
+      canFallbackToLegacy: true,
+      reason: 'ORIGIN_NOT_ALLOWED',
+      error: 'מקור הדפדפן אינו תומך בהעלאה ישירה בחתיכות'
+    };
+  }
+
+  if (!blob || blob.size <= 0 || blob.size > MAX_VIDEO_DRIVE_BYTES) {
+    return {
+      ok: false,
+      canFallbackToLegacy: false,
+      reason: 'TOO_LARGE',
+      error: 'גודל הקובץ חורג מהמגבלה המותרת (150MB)'
+    };
+  }
+
+  const cleanMime = String(options.mimeType || 'video/mp4').split(';')[0].toLowerCase().trim() || 'video/mp4';
+
+  try {
+    options.onProgress?.({
+      percent: 1,
+      phase: 'uploading',
+      loadedBytes: 0,
+      totalBytes: blob.size
+    });
+
+    // 1. Initialize authenticated resumable upload session via Apps Script (CORS-simple POST)
+    const initBody = await buildGoogleDriveRequestBodyAsync('INIT_RESUMABLE_UPLOAD', {
+      fileName: options.fileName,
+      mimeType: cleanMime,
+      fileSize: blob.size,
+      system: options.system || 'כללי',
+      clientOrigin: origin
+    });
+
+    const initRes = await fetcher(options.scriptUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(initBody),
+      redirect: 'follow'
+    });
+
+    if (!initRes.ok) {
+      return {
+        ok: false,
+        canFallbackToLegacy: true,
+        reason: 'ERROR',
+        error: `שגיאת שרת אחסון (${initRes.status})`
+      };
+    }
+
+    const initJson = (await initRes.json()) as {
+      ok?: boolean;
+      uploadUrl?: string;
+      code?: string;
+      error?: string;
+    };
+
+    if (!initJson?.ok || typeof initJson.uploadUrl !== 'string') {
+      const errText = String(initJson?.error || '');
+      if (/unknown action/i.test(errText)) {
+        return {
+          ok: false,
+          canFallbackToLegacy: true,
+          reason: 'UNSUPPORTED_ACTION',
+          error: 'שרת האחסון עדיין בגרסה קודמת שאינה תומכת בהעלאת קבצים גדולים'
+        };
+      }
+      if (initJson?.code === 'TOO_LARGE') {
+        return {
+          ok: false,
+          canFallbackToLegacy: false,
+          reason: 'TOO_LARGE',
+          error: 'הקובץ חורג ממגבלת 150MB'
+        };
+      }
+      if (/forbidden|unauthorized/i.test(errText)) {
+        return {
+          ok: false,
+          canFallbackToLegacy: false,
+          reason: 'FORBIDDEN',
+          error: 'אין הרשאת העלאה למערכת זו'
+        };
+      }
+      return {
+        ok: false,
+        canFallbackToLegacy: true,
+        reason: 'ERROR',
+        error: 'לא ניתן להתחיל העלאה כרגע'
+      };
+    }
+
+    const uploadUrl = initJson.uploadUrl.trim();
+    if (!uploadUrl.startsWith('https://www.googleapis.com/upload/drive/v3/files')) {
+      return {
+        ok: false,
+        canFallbackToLegacy: true,
+        reason: 'ERROR',
+        error: 'כתובת העלאה לא תקינה מהשרת'
+      };
+    }
+
+    // 2. Upload raw binary chunks directly to resumable session with real 0%->95% progress
+    const chunkSize = options.chunkSizeBytes || RESUMABLE_UPLOAD_CHUNK_BYTES;
+    const chunks = computeByteChunkRanges(blob.size, chunkSize);
+    let uploadedFileId: string | undefined;
+
+    for (let idx = 0; idx < chunks.length; idx++) {
+      const range = chunks[idx];
+      const isLastChunk = idx === chunks.length - 1;
+      const chunkSlice = blob.slice(range.start, range.end + 1);
+
+      let chunkRes: Response | null = null;
+      let lastErr: unknown = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          chunkRes = await fetcher(uploadUrl, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': cleanMime,
+              'Content-Range': `bytes ${range.start}-${range.end}/${blob.size}`
+            },
+            body: chunkSlice,
+            redirect: 'manual'
+          });
+          if (chunkRes.status === 308 || chunkRes.status === 200 || chunkRes.status === 201) {
+            break;
+          }
+          // Transient 5xx retry once
+          if (chunkRes.status >= 500 && attempt === 0) {
+            await new Promise((r) => setTimeout(r, 600));
+            continue;
+          }
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 600));
+          }
+        }
+      }
+
+      if (!chunkRes) {
+        return {
+          ok: false,
+          canFallbackToLegacy: true,
+          reason: 'ERROR',
+          error: lastErr instanceof Error ? lastErr.message : 'שגיאת רשת בזמן העלאת הסרטון'
+        };
+      }
+
+      if (!isLastChunk && chunkRes.status !== 308 && chunkRes.status !== 200 && chunkRes.status !== 201) {
+        return {
+          ok: false,
+          canFallbackToLegacy: true,
+          reason: 'ERROR',
+          error: `שגיאה בהעלאת חלק מהסרטון (${chunkRes.status})`
+        };
+      }
+
+      if (isLastChunk) {
+        if (chunkRes.status !== 200 && chunkRes.status !== 201) {
+          return {
+            ok: false,
+            canFallbackToLegacy: true,
+            reason: 'ERROR',
+            error: `שגיאה בסיום העלאת הסרטון (${chunkRes.status})`
+          };
+        }
+        const finalUploadJson = (await chunkRes.json()) as { id?: string };
+        uploadedFileId = typeof finalUploadJson?.id === 'string' ? finalUploadJson.id.trim() : undefined;
+      }
+
+      const uploadedSoFar = range.end + 1;
+      const pct = Math.min(95, Math.max(2, Math.round((uploadedSoFar / blob.size) * 95)));
+      options.onProgress?.({
+        percent: pct,
+        phase: 'uploading',
+        loadedBytes: uploadedSoFar,
+        totalBytes: blob.size
+      });
+    }
+
+    if (!isValidDriveFileId(uploadedFileId)) {
+      return {
+        ok: false,
+        canFallbackToLegacy: true,
+        reason: 'ERROR',
+        error: 'לא התקבל מזהה קובץ בסיום ההעלאה'
+      };
+    }
+
+    // 3. Finalize permissions & canonical URL via authenticated Apps Script action
+    options.onProgress?.({
+      percent: 97,
+      phase: 'processing',
+      loadedBytes: blob.size,
+      totalBytes: blob.size
+    });
+
+    const finBody = await buildGoogleDriveRequestBodyAsync('FINALIZE_UPLOAD', {
+      fileId: uploadedFileId,
+      system: options.system || 'כללי',
+      mediaType: options.inputKind
+    });
+
+    const finRes = await fetcher(options.scriptUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(finBody),
+      redirect: 'follow'
+    });
+
+    if (!finRes.ok) {
+      return {
+        ok: false,
+        canFallbackToLegacy: false,
+        reason: 'ERROR',
+        error: `שגיאה באישור הרשאות הקובץ (${finRes.status})`
+      };
+    }
+
+    const finJson = (await finRes.json()) as GoogleDriveUploadResult;
+    if (finJson && finJson.ok) {
+      const resolved = resolveUploadedDriveMediaUrl(finJson, options.inputKind);
+      if (resolved.safeUrl) {
+        options.onProgress?.({
+          percent: 100,
+          phase: 'processing',
+          loadedBytes: blob.size,
+          totalBytes: blob.size
+        });
+        return {
+          ok: true,
+          url: resolved.safeUrl,
+          usedDrive: true,
+          fileId: resolved.fileId || uploadedFileId,
+          thumbnailUrl: resolved.thumbnailUrl
+        };
+      }
+    }
+
+    return {
+      ok: false,
+      canFallbackToLegacy: false,
+      reason: 'ERROR',
+      error: 'לא ניתן להשלים את שמירת הקובץ כרגע'
+    };
+  } catch {
+    return {
+      ok: false,
+      canFallbackToLegacy: true,
+      reason: 'ERROR',
+      error: 'שגיאת תקשורת בעת העלאת הקובץ'
+    };
+  }
+}
+
+/**
+ * מעלה קובץ מדיה (File / Blob — במיוחד סרטונים עד 150MB באיכות מקורית 100%):
+ * - עבור סרטונים (או קבצים מעל 12MB): מנסה קודם Resumable Upload ישיר בחתיכות עם אחוזי התקדמות אמיתיים.
+ * - במקרה של שרת ישן (Unknown action) וקובץ <= 15MB: fallback חלק אוטומטי ל-UPLOAD_IMAGE הקיים.
+ */
+export async function uploadMediaFileToGoogleDriveDetailed(
+  file: File | Blob,
+  meta?: {
+    system?: string;
+    testCaseId?: string;
+    onProgress?: (progress: GoogleDriveUploadProgress) => void;
+    scriptUrlOverride?: string;
+    clientOriginOverride?: string;
+    chunkSizeBytes?: number;
+    fetchImpl?: typeof fetch;
+  }
+): Promise<GoogleDriveMediaUploadOutcome> {
+  const scriptUrl = meta?.scriptUrlOverride || getSavedGoogleDriveUrl();
+  if (!scriptUrl) {
+    return { ok: false, url: '', usedDrive: false, error: 'אחסון הענן אינו מוגדר כרגע' };
+  }
+
+  const isVid = isVideoFile(file);
+  const isGif = !isVid && isGifFile(file);
+  const inputKind: 'image' | 'gif' | 'video' = isVid ? 'video' : isGif ? 'gif' : 'image';
+  const rawMime = getNormalizedFileMime(file) || (isVid ? 'video/mp4' : isGif ? 'image/gif' : 'image/webp');
+  const ext = getSafeExtFromMime(rawMime);
+  const prefix = isVid ? 'סרטון' : isGif ? 'אנימציה' : 'מערכת';
+  const fileName = `${prefix}_${meta?.system || 'כללי'}_תסריט_${meta?.testCaseId || '0'}_${Date.now()}.${ext}`;
+
+  const shouldTryResumable = isVid || file.size > 12 * 1024 * 1024;
+  if (shouldTryResumable) {
+    const resumableOutcome = await uploadBlobViaResumableSession(file, {
+      scriptUrl,
+      fileName,
+      mimeType: rawMime,
+      system: meta?.system || 'כללי',
+      inputKind,
+      clientOrigin: meta?.clientOriginOverride,
+      chunkSizeBytes: meta?.chunkSizeBytes,
+      onProgress: meta?.onProgress,
+      fetchImpl: meta?.fetchImpl
+    });
+
+    if (resumableOutcome.ok) {
+      return resumableOutcome;
+    }
+
+    if (!resumableOutcome.canFallbackToLegacy || file.size > LEGACY_BASE64_UPLOAD_MAX_BYTES) {
+      const friendlyErr =
+        resumableOutcome.reason === 'UNSUPPORTED_ACTION'
+          ? 'העלאת סרטונים מעל 15MB דורשת עדכון חד-פעמי של קוד שרת האחסון אצל מנהל המערכת.'
+          : resumableOutcome.error;
+      return {
+        ok: false,
+        url: '',
+        usedDrive: false,
+        error: friendlyErr
+      };
+    }
+  }
+
+  // Fallback for small files (<= 15MB) or legacy deployed Apps Script -> existing UPLOAD_IMAGE
+  try {
+    const rawDataUrl = await readBlobToDataUrl(file);
+    const normalized = isVid ? normalizeVideoDataUrl(rawDataUrl) : rawDataUrl;
+    return uploadMediaToGoogleDriveDetailed(normalized, {
+      system: meta?.system,
+      testCaseId: meta?.testCaseId,
+      onProgress: meta?.onProgress
+    });
+  } catch (err: any) {
+    return {
+      ok: false,
+      url: '',
+      usedDrive: false,
+      error: err?.message || 'שגיאה בקריאת הקובץ להעלאה'
+    };
+  }
+}
+
+const inFlightCloudMediaFetches = new Map<string, Promise<CloudMediaFetchResult>>();
+const inFlightProgressListeners = new Map<string, Set<(p: CloudMediaFetchProgress) => void>>();
+
+function notifyFetchProgress(fileId: string, progress: CloudMediaFetchProgress) {
+  const listeners = inFlightProgressListeners.get(fileId);
+  if (!listeners) return;
+  for (const fn of listeners) {
+    try {
+      fn(progress);
+    } catch {
+      // ignore listener errors
+    }
+  }
+}
+
+async function fetchMediaBlobInChunks(
+  scriptUrl: string,
+  fileId: string,
+  options: {
+    system?: string;
+    expectedTotalSize?: number;
+    expectedMimeType?: string;
+    chunkSizeBytes?: number;
+    fetchImpl: typeof fetch;
+    onProgress: (p: CloudMediaFetchProgress) => void;
+  }
+): Promise<CloudMediaFetchResult> {
+  const chunkSize = options.chunkSizeBytes || MEDIA_DOWNLOAD_CHUNK_BYTES;
+  const parts: BlobPart[] = [];
+  let nextStart = 0;
+  let totalSize = options.expectedTotalSize || 0;
+  let mimeType = (options.expectedMimeType || 'video/mp4').split(';')[0].trim() || 'video/mp4';
+  let loadedBytes = 0;
+  const MAX_ITERATIONS = 40; // Safety ceiling (40 * 6MB = 240MB > 150MB)
+
+  for (let step = 0; step < MAX_ITERATIONS; step++) {
+    const reqEnd = totalSize > 0 ? Math.min(totalSize - 1, nextStart + chunkSize - 1) : nextStart + chunkSize - 1;
+    const reqBody = await buildGoogleDriveRequestBodyAsync('GET_MEDIA_CHUNK', {
+      fileId,
+      start: nextStart,
+      end: reqEnd,
+      ...(options.system ? { system: options.system } : {})
+    });
+
+    const res = await options.fetchImpl(scriptUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(reqBody),
+      redirect: 'follow'
+    });
+
+    if (!res.ok) {
+      return { ok: false, reason: 'ERROR', error: `שגיאת טעינה (${res.status})` };
+    }
+
+    const json = (await res.json()) as {
+      ok?: boolean;
+      base64?: string;
+      mimeType?: string;
+      totalSize?: number;
+      start?: number;
+      end?: number;
+      chunkBytes?: number;
+      code?: string;
+      error?: string;
+    };
+
+    if (!json || !json.ok || typeof json.base64 !== 'string' || json.base64.length === 0) {
+      const errText = String(json?.error || '');
+      if (/unknown action/i.test(errText)) {
+        return { ok: false, reason: 'UNSUPPORTED_ACTION', error: errText };
+      }
+      if (json?.code === 'TOO_LARGE') {
+        return { ok: false, reason: 'TOO_LARGE', error: 'הקובץ גדול מהמגבלה להזרמה ישירה' };
+      }
+      if (/forbidden|unauthorized/i.test(errText)) {
+        return { ok: false, reason: 'FORBIDDEN', error: 'אין הרשאה לצפייה בקובץ זה' };
+      }
+      return { ok: false, reason: 'ERROR', error: 'לא ניתן לטעון את הסרטון כרגע' };
+    }
+
+    const chunkBytesArr = base64ToUint8Array(json.base64);
+    if (chunkBytesArr.length === 0) {
+      return { ok: false, reason: 'ERROR', error: 'התקבלה חתיכת מדיה ריקה' };
+    }
+
+    if (typeof json.totalSize === 'number' && json.totalSize > 0) {
+      totalSize = json.totalSize;
+    }
+    if (typeof json.mimeType === 'string' && json.mimeType.trim()) {
+      mimeType = json.mimeType.split(';')[0].trim() || mimeType;
+    }
+
+    parts.push(chunkBytesArr);
+    loadedBytes += chunkBytesArr.length;
+    const effectiveTotal = Math.max(totalSize, loadedBytes);
+    const pct = Math.min(99, Math.max(1, Math.round((loadedBytes / effectiveTotal) * 100)));
+    options.onProgress({
+      percent: pct,
+      loadedBytes,
+      totalBytes: effectiveTotal
+    });
+
+    nextStart =
+      typeof json.end === 'number' && json.end >= nextStart
+        ? json.end + 1
+        : nextStart + chunkBytesArr.length;
+
+    if (totalSize > 0 && nextStart >= totalSize) {
+      break;
+    }
+    if (totalSize === 0 && chunkBytesArr.length < chunkSize) {
+      break;
+    }
+  }
+
+  const blob = new Blob(parts, { type: mimeType });
+  if (blob.size <= 0) {
+    return { ok: false, reason: 'ERROR', error: 'לא ניתן להרכיב את הסרטון' };
+  }
+
+  void saveMediaBlobToCache(fileId, blob, mimeType);
+  options.onProgress({
+    percent: 100,
+    loadedBytes: blob.size,
+    totalBytes: blob.size
+  });
+
+  return {
+    ok: true,
+    blob,
+    mimeType,
+    fromCache: false
+  };
+}
+
+/**
+ * שולף סרטון/מדיה באיכות מקורית 100%:
+ * 1) קאש IndexedDB / RAM מקומי (0ms)
+ * 2) קבצים קטנים (<= 15MB) בקריאה אחת דרך GET_MEDIA
+ * 3) סרטונים גדולים (עד 150MB) במשיכה אוטומטית בחתיכות דרך GET_MEDIA_CHUNK עם דיווח התקדמות בזמן אמת
  */
 export async function fetchMediaBlobFromCloud(
   fileId: string,
-  options?: { system?: string; bypassCache?: boolean }
+  options?: {
+    system?: string;
+    bypassCache?: boolean;
+    onProgress?: (progress: CloudMediaFetchProgress) => void;
+    scriptUrlOverride?: string;
+    chunkSizeBytes?: number;
+    fetchImpl?: typeof fetch;
+  }
 ): Promise<CloudMediaFetchResult> {
   const cleanId = typeof fileId === 'string' ? fileId.trim() : '';
   if (!isValidDriveFileId(cleanId)) {
@@ -1002,6 +1860,11 @@ export async function fetchMediaBlobFromCloud(
   if (!options?.bypassCache) {
     const cached = await loadMediaBlobFromCache(cleanId);
     if (cached && cached.blob && cached.blob.size > 0) {
+      options?.onProgress?.({
+        percent: 100,
+        loadedBytes: cached.blob.size,
+        totalBytes: cached.blob.size
+      });
       return {
         ok: true,
         blob: cached.blob,
@@ -1011,9 +1874,19 @@ export async function fetchMediaBlobFromCloud(
     }
   }
 
-  const scriptUrl = getSavedGoogleDriveUrl();
+  const scriptUrl = options?.scriptUrlOverride || getSavedGoogleDriveUrl();
   if (!scriptUrl) {
     return { ok: false, reason: 'NOT_CONNECTED', error: 'שירות האחסון אינו מחובר כרגע' };
+  }
+
+  // Register progress listener so deduplicated concurrent callers also get live updates
+  if (options?.onProgress) {
+    let set = inFlightProgressListeners.get(cleanId);
+    if (!set) {
+      set = new Set();
+      inFlightProgressListeners.set(cleanId, set);
+    }
+    set.add(options.onProgress);
   }
 
   // 2. Deduplicate concurrent requests for the same fileId
@@ -1022,13 +1895,15 @@ export async function fetchMediaBlobFromCloud(
     return existing;
   }
 
+  const fetcher = options?.fetchImpl || fetch;
+
   const fetchPromise: Promise<CloudMediaFetchResult> = (async () => {
     try {
       const reqBody = await buildGoogleDriveRequestBodyAsync('GET_MEDIA', {
         fileId: cleanId,
         ...(options?.system ? { system: options.system } : {})
       });
-      const res = await fetch(scriptUrl, {
+      const res = await fetcher(scriptUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify(reqBody),
@@ -1047,6 +1922,7 @@ export async function fetchMediaBlobFromCloud(
         ok?: boolean;
         base64?: string;
         mimeType?: string;
+        totalSize?: number;
         code?: string;
         error?: string;
       };
@@ -1055,6 +1931,11 @@ export async function fetchMediaBlobFromCloud(
         const mimeType = (json.mimeType || 'video/mp4').split(';')[0].trim() || 'video/mp4';
         const blob = base64ToMediaBlob(json.base64, mimeType);
         void saveMediaBlobToCache(cleanId, blob, mimeType);
+        notifyFetchProgress(cleanId, {
+          percent: 100,
+          loadedBytes: blob.size,
+          totalBytes: blob.size
+        });
         return {
           ok: true,
           blob,
@@ -1063,12 +1944,28 @@ export async function fetchMediaBlobFromCloud(
         };
       }
 
+      // Large video (>15MB): seamlessly pull in ~6MB chunks via GET_MEDIA_CHUNK!
+      if (json?.code === 'USE_CHUNKED' || json?.code === 'TOO_LARGE') {
+        const chunkedResult = await fetchMediaBlobInChunks(scriptUrl, cleanId, {
+          system: options?.system,
+          expectedTotalSize: typeof json.totalSize === 'number' ? json.totalSize : undefined,
+          expectedMimeType: typeof json.mimeType === 'string' ? json.mimeType : undefined,
+          chunkSizeBytes: options?.chunkSizeBytes,
+          fetchImpl: fetcher,
+          onProgress: (p) => notifyFetchProgress(cleanId, p)
+        });
+        if (chunkedResult.ok) {
+          return chunkedResult;
+        }
+        if (json.code === 'TOO_LARGE' && chunkedResult.reason === 'UNSUPPORTED_ACTION') {
+          return { ok: false, reason: 'TOO_LARGE', error: 'הקובץ גדול מהמגבלה להזרמה ישירה' };
+        }
+        return chunkedResult;
+      }
+
       const errText = String(json?.error || '');
       if (/unknown action/i.test(errText)) {
         return { ok: false, reason: 'UNSUPPORTED_ACTION', error: errText };
-      }
-      if (json?.code === 'TOO_LARGE') {
-        return { ok: false, reason: 'TOO_LARGE', error: 'הקובץ גדול מהמגבלה להזרמה ישירה' };
       }
       if (/forbidden|unauthorized/i.test(errText)) {
         return { ok: false, reason: 'FORBIDDEN', error: 'אין הרשאה לצפייה בקובץ זה' };
@@ -1079,6 +1976,7 @@ export async function fetchMediaBlobFromCloud(
       return { ok: false, reason: 'ERROR', error: 'שגיאת תקשורת בעת טעינת הסרטון' };
     } finally {
       inFlightCloudMediaFetches.delete(cleanId);
+      inFlightProgressListeners.delete(cleanId);
     }
   })();
 

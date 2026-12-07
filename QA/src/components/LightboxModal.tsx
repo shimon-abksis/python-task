@@ -17,8 +17,11 @@ import {
   Loader2,
   RefreshCw
 } from 'lucide-react';
-import { getMediaInfo, sanitizeMediaUrl } from '../utils/mediaUtils';
-import { fetchMediaBlobFromCloud } from '../services/googleDriveService';
+import { formatFileSizeMb, getMediaInfo, sanitizeMediaUrl } from '../utils/mediaUtils';
+import {
+  fetchMediaBlobFromCloud,
+  type CloudMediaFetchProgress
+} from '../services/googleDriveService';
 import { useModalUx } from '../utils/modalViewportAndBack';
 import { MediaThumbnail } from './MediaThumbnail';
 import { CustomVideoPlayer } from './CustomVideoPlayer';
@@ -61,10 +64,11 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
 
-  // Native original-quality cloud video resolution state (IndexedDB 0ms cache -> GET_MEDIA -> iframe fallback)
+  // Native original-quality cloud video resolution state (IndexedDB 0ms cache -> GET_MEDIA / GET_MEDIA_CHUNK -> iframe fallback)
   const [resolvedVideoUrl, setResolvedVideoUrl] = useState<string | null>(null);
   const [resolvedVideoMime, setResolvedVideoMime] = useState<string>('');
   const [videoMode, setVideoMode] = useState<'loading' | 'native' | 'iframe'>('loading');
+  const [videoLoadProgress, setVideoLoadProgress] = useState<CloudMediaFetchProgress | null>(null);
   const [iframeLoading, setIframeLoading] = useState(false);
   const [retryCounter, setRetryCounter] = useState(0);
   const [isPlayerFullscreen, setIsPlayerFullscreen] = useState(false);
@@ -108,6 +112,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
     if (!isVideo || !currentSrc) {
       setResolvedVideoUrl(null);
       setResolvedVideoMime('');
+      setVideoLoadProgress(null);
       setVideoMode('loading');
       setIframeLoading(false);
       return;
@@ -115,6 +120,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
 
     // Direct inline video (data:video/...) or direct HTTPS video file
     if (isDirectVideo) {
+      setVideoLoadProgress(null);
       if (currentSrc.startsWith('data:video/')) {
         createdObjectUrl = dataUrlToVideoBlobUrl(currentSrc);
         setResolvedVideoUrl(createdObjectUrl || currentSrc);
@@ -137,11 +143,12 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
       };
     }
 
-    // Cloud video: check IndexedDB cache first (0ms), then authenticated GET_MEDIA, else fall back cleanly to iframe
+    // Cloud video: check IndexedDB cache first (0ms), then authenticated GET_MEDIA / GET_MEDIA_CHUNK, else fall back cleanly to iframe
     const fileId = currentInfo?.driveFileId;
     if (!isCloudVideo || !fileId) {
       setResolvedVideoUrl(null);
       setResolvedVideoMime('');
+      setVideoLoadProgress(null);
       setVideoMode('iframe');
       setIframeLoading(true);
       return;
@@ -149,22 +156,30 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
 
     setResolvedVideoUrl(null);
     setResolvedVideoMime('');
+    setVideoLoadProgress(null);
     setVideoMode('loading');
     setIframeLoading(false);
 
-    fetchMediaBlobFromCloud(fileId, { bypassCache: retryCounter > 0 })
+    fetchMediaBlobFromCloud(fileId, {
+      bypassCache: retryCounter > 0,
+      onProgress: (p) => {
+        if (!cancelled) setVideoLoadProgress(p);
+      }
+    })
       .then((res) => {
         if (cancelled) return;
         if (res.ok && res.blob && res.blob.size > 0) {
           createdObjectUrl = URL.createObjectURL(res.blob);
           setResolvedVideoUrl(createdObjectUrl);
           setResolvedVideoMime(res.mimeType || res.blob.type || 'video/mp4');
+          setVideoLoadProgress(null);
           setVideoMode('native');
           setIframeLoading(false);
         } else {
-          // Graceful fallback (e.g. older Apps Script returning Unknown action or >18MB file)
+          // Graceful fallback (e.g. older Apps Script returning Unknown action or >150MB file)
           setResolvedVideoUrl(null);
           setResolvedVideoMime('');
+          setVideoLoadProgress(null);
           setVideoMode('iframe');
           setIframeLoading(true);
         }
@@ -173,6 +188,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
         if (cancelled) return;
         setResolvedVideoUrl(null);
         setResolvedVideoMime('');
+        setVideoLoadProgress(null);
         setVideoMode('iframe');
         setIframeLoading(true);
       });
@@ -593,18 +609,35 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
             }`}
           >
             {videoMode === 'loading' ? (
-              <div className="w-full h-full flex flex-col items-center justify-center gap-3.5 bg-slate-950 text-white p-6 text-center">
+              <div className="w-full h-full flex flex-col items-center justify-center gap-4 bg-slate-950 text-white p-6 text-center">
                 <div className="w-14 h-14 rounded-2xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center">
                   <Loader2 className="w-7 h-7 animate-spin text-sky-400" />
                 </div>
                 <div className="space-y-1">
-                  <div className="text-sm sm:text-base font-extrabold text-white">
-                    טוען סרטון באיכות מלאה...
+                  <div className="text-sm sm:text-base font-extrabold text-white tabular-nums">
+                    {videoLoadProgress && videoLoadProgress.percent > 0
+                      ? `טוען סרטון באיכות מלאה... ${videoLoadProgress.percent}%`
+                      : 'טוען סרטון באיכות מלאה...'}
                   </div>
-                  <div className="text-xs text-slate-400">
-                    שולף קובץ מקורי ללא הורדת איכות
+                  <div className="text-xs text-slate-400 tabular-nums">
+                    {videoLoadProgress &&
+                    videoLoadProgress.totalBytes &&
+                    videoLoadProgress.totalBytes > 0 &&
+                    typeof videoLoadProgress.loadedBytes === 'number'
+                      ? `${formatFileSizeMb(videoLoadProgress.loadedBytes)}MB / ${formatFileSizeMb(videoLoadProgress.totalBytes)}MB • ללא הורדת איכות`
+                      : 'שולף קובץ מקורי ללא הורדת איכות'}
                   </div>
                 </div>
+                {videoLoadProgress && videoLoadProgress.percent > 0 && (
+                  <div className="w-full max-w-xs space-y-1.5">
+                    <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden border border-white/10">
+                      <div
+                        style={{ width: `${Math.max(4, Math.min(100, videoLoadProgress.percent))}%` }}
+                        className="h-full rounded-full bg-gradient-to-l from-sky-400 to-indigo-500 transition-all duration-200"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             ) : videoMode === 'native' && resolvedVideoUrl ? (
               <CustomVideoPlayer
