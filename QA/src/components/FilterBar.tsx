@@ -4,7 +4,7 @@ import {
   Check,
   ChevronDown,
   Columns3,
-  Download,
+  FileSpreadsheet,
   Flame,
   LayoutGrid,
   MessageCircle,
@@ -238,6 +238,22 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             </div>
           )}
         </div>
+
+        {/* 4. Direct Excel Export Pill (xl+: icon + "Excel"; smaller/mobile: compact 40x40 circle) */}
+        <button
+          type="button"
+          onClick={() => {
+            setShowFiltersPanel(false);
+            setIsViewMenuOpen(false);
+            onExportCsv();
+          }}
+          title="ייצוא לאקסל"
+          aria-label="ייצוא לאקסל"
+          className="inline-flex items-center justify-center gap-1.5 w-10 xl:w-auto h-10 xl:px-3.5 rounded-full border border-emerald-200/90 dark:border-emerald-800/70 bg-emerald-50/90 hover:bg-emerald-100/90 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 text-xs font-extrabold transition-colors cursor-pointer shrink-0 shadow-[0_2px_10px_rgba(15,35,75,0.04)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+        >
+          <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+          <span className="hidden xl:inline">Excel</span>
+        </button>
 
         {/* Desktop-only (sm+) Compact Quick Pills: Status Summary, Chat, + New Issue */}
         <div className="hidden sm:flex items-center gap-1.5 shrink-0">
@@ -594,22 +610,9 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             </div>
           </div>
 
-          {/* Footer: Excel Export + Reset + Done */}
+          {/* Footer: Reset + Done */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-200/70 dark:border-slate-800">
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowFiltersPanel(false);
-                  onExportCsv();
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-colors cursor-pointer"
-                title="פתח אפשרויות ייצוא ל-Excel / CSV"
-              >
-                <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300" aria-hidden="true" />
-                <span>ייצוא Excel</span>
-              </button>
-
               {hasAnyFilterOrSearch && (
                 <button
                   type="button"
