@@ -6,11 +6,8 @@ import {
   Edit3,
   Trash2,
   Maximize2,
-  Send,
   ChevronDown,
-  ChevronUp,
   Image as ImageIcon,
-  ImagePlus,
   History,
   X,
   Flame,
@@ -39,13 +36,11 @@ import {
 } from '../types/std';
 import { PlatformIcon, formatHebrewDateTime } from './IssueCard';
 import { useModalUx } from '../utils/modalViewportAndBack';
-import {
-  extractImagesFromClipboardEvent,
-  processScreenshotFile
-} from '../utils/imageUtils';
-import { sanitizeImageUrl } from '../utils/securityUtils';
 import { getMediaInfo } from '../utils/mediaUtils';
 import { MediaThumbnail } from './MediaThumbnail';
+import { IssueCommentsChatPopup } from './IssueCommentsChatPopup';
+import { hasUnreadIssueComments, markIssueReadInMap } from '../utils/issueCommentsUtils';
+import { TeamMember } from '../utils/teamMembers';
 import { envStorageKey } from '../utils/appEnv';
 import { pruneSelectionToVisible } from '../utils/bulkActionsUtils';
 
@@ -55,6 +50,7 @@ interface SmartTableViewProps {
   highlightedId: string | null;
   currentUserName: string;
   currentUserRole: TeamRole;
+  teamMembers?: TeamMember[];
   canEdit?: boolean;
   canDelete?: boolean;
   onStatusChange: (issueId: string, newStatus: StdStatus) => void;
@@ -274,6 +270,7 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
   showSystemColumn,
   highlightedId,
   currentUserName,
+  teamMembers = [],
   canEdit = true,
   canDelete = false,
   onStatusChange,
@@ -289,18 +286,15 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
 }) => {
   const [sortKey, setSortKey] = useState<SortKey>('testCaseId');
   const [sortAsc, setSortAsc] = useState<boolean>(true);
-  const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
+  const [activeCommentsIssueId, setActiveCommentsIssueId] = useState<string | null>(null);
   const [viewingIssueId, setViewingIssueId] = useState<string | null>(null);
   const [copiedDetailText, setCopiedDetailText] = useState<boolean>(false);
-  const [quickComment, setQuickComment] = useState('');
-  const [commentScreenshot, setCommentScreenshot] = useState<string | undefined>(undefined);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [isBulkDeleteConfirmOpen, setIsBulkDeleteConfirmOpen] = useState<boolean>(false);
   const [readCounts, setReadCounts] = useState<Record<string, number>>(() =>
     loadReadCommentCounts()
   );
   const [tableScale, setTableScale] = useState<TableScale>(() => loadTableScale());
-  const commentFileRef = useRef<HTMLInputElement | null>(null);
   const headerCheckboxRef = useRef<HTMLInputElement | null>(null);
   const tableWrapperRef = useRef<HTMLDivElement | null>(null);
   const tableContainerRef = useRef<HTMLDivElement | null>(null);
@@ -427,6 +421,11 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
     [issues, viewingIssueId]
   );
 
+  const activeCommentsIssue = useMemo(
+    () => (activeCommentsIssueId ? issues.find((i) => i.id === activeCommentsIssueId) || null : null),
+    [issues, activeCommentsIssueId]
+  );
+
   useModalUx(Boolean(viewingIssue), () => setViewingIssueId(null));
 
   useEffect(() => {
@@ -475,7 +474,8 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
 
   const markIssueCommentsRead = (issueId: string, count: number) => {
     setReadCounts((prev) => {
-      const next = { ...prev, [issueId]: count };
+      const next = markIssueReadInMap(prev, issueId, count);
+      if (next === prev) return prev;
       try {
         localStorage.setItem(READ_COMMENTS_STORAGE_KEY, JSON.stringify(next));
       } catch {
@@ -484,6 +484,12 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
       return next;
     });
   };
+
+  // Keep read state synced if new comments arrive live while this issue's chat popup is open
+  useEffect(() => {
+    if (!activeCommentsIssue) return;
+    markIssueCommentsRead(activeCommentsIssue.id, activeCommentsIssue.comments.length);
+  }, [activeCommentsIssue?.id, activeCommentsIssue?.comments.length]);
 
   const handleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -522,47 +528,13 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
     });
   }, [issues, sortKey, sortAsc]);
 
-  const handleQuickCommentSubmit = (e: React.FormEvent, issue: StdIssue) => {
-    e.preventDefault();
-    if (!quickComment.trim() && !commentScreenshot) return;
-    onAddComment(
-      issue.id,
-      quickComment.trim() || 'צורף צילום מסך להערה',
-      commentScreenshot
-    );
-    markIssueCommentsRead(issue.id, (issue.comments?.length || 0) + 1);
-    setQuickComment('');
-    setCommentScreenshot(undefined);
-  };
-
-  const handleCommentPaste = async (e: React.ClipboardEvent) => {
-    const pasted = await extractImagesFromClipboardEvent(e);
-    if (pasted.length > 0) {
-      setCommentScreenshot(pasted[0]);
-    }
-  };
-
-  const handleCommentFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const processed = await processScreenshotFile(file);
-    setCommentScreenshot(processed);
-    e.target.value = '';
+  const handlePopupAddComment = (issueId: string, text: string, screenshot?: string) => {
+    const target = issues.find((i) => i.id === issueId);
+    onAddComment(issueId, text, screenshot);
+    markIssueCommentsRead(issueId, (target?.comments?.length || 0) + 1);
   };
 
   const hasActionsCol = canEdit || canDelete || Boolean(onDiscussInChat);
-  const totalColumns =
-    (hasBulkActions ? 1 : 0) + // עמודת Checkbox לבחירה מרובה
-    (showSystemColumn ? 1 : 0) +
-    1 + // מזהה
-    1 + // נושא תקלה (כותרת בלבד)
-    (!isCompactWidth ? 1 : 0) + // צילומי מסך (עמודה נפרדת במצב פתוח)
-    (!isCompactWidth ? 1 : 0) + // דחיפות (עמודה נפרדת במצב פתוח)
-    1 + // סטטוס (או סטטוס ודחיפות במצב מצומצם)
-    1 + // פלטפורמה (עמודה קומפקטית נפרדת מיד אחרי סטטוס)
-    1 + // הערות
-    (!isCompactWidth ? 1 : 0) + // עדכון אחרון (עמודה נפרדת במצב פתוח)
-    (hasActionsCol ? 1 : 0); // פעולות
 
   const renderScaleControl = () => (
     <div
@@ -890,18 +862,15 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
               const statusStyle = STATUS_CONFIG[issue.status] || STATUS_CONFIG['פתוח'];
               const sev = issue.severity || 'בינונית';
               const sevStyle = SEVERITY_CONFIG[sev] || SEVERITY_CONFIG['בינונית'];
-              const isExpanded = expandedRowId === issue.id;
+              const isCommentsPopupOpen = activeCommentsIssueId === issue.id;
               const isHighlighted = highlightedId === issue.id;
               const lastComment =
                 issue.comments && issue.comments.length > 0
                   ? issue.comments[issue.comments.length - 1]
                   : null;
 
-              const seenCount = readCounts[issue.id] ?? 0;
               const hasUnreadComments =
-                issue.comments.length > seenCount &&
-                lastComment &&
-                !lastComment.author.startsWith(currentUserName);
+                !isCommentsPopupOpen && hasUnreadIssueComments(issue, readCounts, currentUserName);
 
               const validShots = (issue.screenshots || [])
                 .map((raw, idx) => ({ raw, info: getMediaInfo(raw), idx }))
@@ -1212,27 +1181,28 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
                       </span>
                     </td>
 
-                    {/* 7. הערות (גובה, פונט ופינות זהים לדחיפות ולסטטוס + מגירת הערות והיסטוריה) */}
+                    {/* 7. הערות (גובה, פונט ופינות זהים לדחיפות ולסטטוס — פותח חלונית צ׳אט צפה לתקלה) */}
                     <td className={`${sc.tdPad} align-middle`}>
                       <button
                         type="button"
                         onClick={() => {
-                          const nextExpand = isExpanded ? null : issue.id;
-                          setExpandedRowId(nextExpand);
-                          setQuickComment('');
-                          setCommentScreenshot(undefined);
-                          if (nextExpand) {
+                          const nextId = isCommentsPopupOpen ? null : issue.id;
+                          setActiveCommentsIssueId(nextId);
+                          if (nextId) {
                             markIssueCommentsRead(issue.id, issue.comments.length);
                           }
                         }}
+                        aria-expanded={isCommentsPopupOpen}
                         className={`relative inline-flex items-center justify-center gap-1.5 ${sc.pillHeight} ${sc.commentsMinW} ${sc.commentsPad} ${sc.pillRadius} border ${sc.pillText} font-bold leading-none transition-colors cursor-pointer tabular-nums whitespace-nowrap ${
-                          hasUnreadComments
+                          isCommentsPopupOpen
+                            ? 'bg-indigo-600 text-white border-indigo-600 ring-2 ring-indigo-500/30 shadow-xs'
+                            : hasUnreadComments
                             ? 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 border-rose-300 dark:border-rose-800 ring-2 ring-rose-500/20'
                             : issue.comments.length > 0
                             ? 'bg-blue-50/80 hover:bg-blue-100 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-500/30'
                             : 'bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                         }`}
-                        title="פתח הערות והיסטוריית תקלה"
+                        title="פתח חלונית הערות והיסטוריה לתקלה"
                       >
                         <MessageSquare className={`${sc.smallIcon} shrink-0`} aria-hidden="true" />
                         <span>{issue.comments.length} הערות</span>
@@ -1241,13 +1211,8 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
                             חדש
                           </span>
                         )}
-                        {isExpanded ? (
-                          <ChevronUp className={`${sc.smallIcon} shrink-0`} aria-hidden="true" />
-                        ) : (
-                          <ChevronDown className={`${sc.smallIcon} shrink-0`} aria-hidden="true" />
-                        )}
                       </button>
-                      {lastComment && !isExpanded && (
+                      {lastComment && (
                         <div
                           className={`${sc.subMetaText} text-slate-500 dark:text-slate-400 mt-1 max-w-[160px] truncate rtl-safe font-medium`}
                         >
@@ -1316,157 +1281,6 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
                       </td>
                     )}
                   </tr>
-
-                  {/* Expandable Comments + Screenshot + Audit History Drawer */}
-                  {isExpanded && (
-                    <tr className="bg-slate-50/90 dark:bg-slate-950/70">
-                      <td colSpan={totalColumns} className="p-4 border-t border-slate-200 dark:border-slate-800">
-                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                          {/* Right 8 cols: Full description + Comments + Add Comment with Screenshot */}
-                          <div className="lg:col-span-8 space-y-3">
-                            <div className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                              פירוט מלא ושרשור הערות לתסריט #{issue.testCaseId}:
-                            </div>
-                            <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 whitespace-pre-wrap rtl-safe">
-                              {issue.description}
-                            </div>
-
-                            {issue.comments.length > 0 && (
-                              <div className="space-y-2">
-                                {issue.comments.map((c) => (
-                                  <div
-                                    key={c.id}
-                                    className="flex flex-col gap-1.5 p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs"
-                                  >
-                                    <div className="flex items-start justify-between gap-3">
-                                      <div className="space-y-0.5 rtl-safe">
-                                        <span className="font-bold text-indigo-700 dark:text-indigo-400 ml-2">
-                                          {c.author}:
-                                        </span>
-                                        <span className="text-slate-700 dark:text-slate-300">{c.text}</span>
-                                      </div>
-                                      <span className="text-[11px] text-slate-400 font-mono shrink-0">
-                                        {formatHebrewDateTime(c.createdAt)}
-                                      </span>
-                                    </div>
-                                    {c.screenshot && sanitizeImageUrl(c.screenshot) && (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          onOpenLightbox(
-                                            [c.screenshot!],
-                                            0,
-                                            `מדיה מצורפת בהערה של ${c.author}`
-                                          )
-                                        }
-                                        className="self-start mt-1 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-900 w-36 h-24 p-0.5 cursor-pointer group/thumb"
-                                      >
-                                        <MediaThumbnail
-                                          src={c.screenshot}
-                                          alt="מדיה בהערה"
-                                          compact
-                                          className="w-full h-full rounded"
-                                        />
-                                      </button>
-                                    )}
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-
-                            {/* Attached Comment Screenshot Preview */}
-                            {commentScreenshot && (
-                              <div className="inline-flex items-center gap-2 p-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/70 border border-indigo-200 dark:border-indigo-800">
-                                <img
-                                  src={commentScreenshot}
-                                  alt="תצוגה מקדימה"
-                                  className="h-12 w-auto rounded object-contain bg-slate-900"
-                                />
-                                <span className="text-[11px] font-bold text-indigo-800 dark:text-indigo-300">
-                                  צילום מסך מצורף להערה
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => setCommentScreenshot(undefined)}
-                                  className="p-1 rounded-lg text-slate-500 hover:text-red-600 cursor-pointer"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            )}
-
-                            <form
-                              onSubmit={(e) => handleQuickCommentSubmit(e, issue)}
-                              className="flex items-center gap-2"
-                            >
-                              <input
-                                ref={commentFileRef}
-                                type="file"
-                                accept="image/*"
-                                onChange={handleCommentFileUpload}
-                                className="hidden"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => commentFileRef.current?.click()}
-                                className="p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 transition cursor-pointer shrink-0"
-                                title="צרף צילום מסך להערה (או הדבק ב-Ctrl+V בשדה הטקסט)"
-                              >
-                                <ImagePlus className="w-4 h-4" />
-                              </button>
-                              <input
-                                type="text"
-                                value={quickComment}
-                                onChange={(e) => setQuickComment(e.target.value)}
-                                onPaste={handleCommentPaste}
-                                placeholder={`כתוב הערה כ-${currentUserName}...`}
-                                className="flex-1 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 rtl-safe"
-                              />
-                              <button
-                                type="submit"
-                                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition cursor-pointer shrink-0"
-                              >
-                                <Send className="w-3.5 h-3.5 rotate-180" />
-                                <span>שלח הערה</span>
-                              </button>
-                            </form>
-                          </div>
-
-                          {/* Left 4 cols: Audit Log Timeline (היסטוריית שינויים) */}
-                          <div className="lg:col-span-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2">
-                            <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800 dark:text-slate-200 border-b border-slate-100 dark:border-slate-800 pb-2">
-                              <History className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                              <span>ציר זמן והיסטוריית תקלה</span>
-                            </div>
-                            <div className="space-y-2 max-h-44 overflow-y-auto text-[11px]">
-                              <div className="flex items-start justify-between gap-2 text-slate-600 dark:text-slate-400">
-                                <span>
-                                  נוצר ע"י <strong className="text-slate-800 dark:text-slate-200">{issue.createdBy}</strong>
-                                </span>
-                                <span className="font-mono text-slate-400 dark:text-slate-500 shrink-0">
-                                  {formatHebrewDateTime(issue.createdAt)}
-                                </span>
-                              </div>
-                              {(issue.auditLog || []).map((entry) => (
-                                <div
-                                  key={entry.id}
-                                  className="flex items-start justify-between gap-2 pt-1.5 border-t border-slate-100 dark:border-slate-800 text-slate-600 dark:text-slate-400"
-                                >
-                                  <span className="rtl-safe">
-                                    <strong className="text-indigo-700 dark:text-indigo-400">{entry.actor}:</strong>{' '}
-                                    {entry.action}
-                                  </span>
-                                  <span className="font-mono text-slate-400 dark:text-slate-500 shrink-0">
-                                    {formatHebrewDateTime(entry.timestamp)}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        </div>
-                      </td>
-                    </tr>
-                  )}
                 </React.Fragment>
               );
             })}
@@ -1680,7 +1494,7 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
                       const targetId = viewingIssue.id;
                       const commentCount = viewingIssue.comments.length;
                       setViewingIssueId(null);
-                      setExpandedRowId(targetId);
+                      setActiveCommentsIssueId(targetId);
                       markIssueCommentsRead(targetId, commentCount);
                     }}
                     className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 min-h-[38px] rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/80 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 text-xs font-extrabold cursor-pointer transition shrink-0 whitespace-nowrap"
@@ -1913,6 +1727,17 @@ export const SmartTableView: React.FC<SmartTableViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {/* Floating Per-Issue Comments & History Mini-Chat Popup */}
+      {activeCommentsIssue && (
+        <IssueCommentsChatPopup
+          issue={activeCommentsIssue}
+          currentUserName={currentUserName}
+          teamMembers={teamMembers}
+          onAddComment={handlePopupAddComment}
+          onOpenLightbox={onOpenLightbox}
+          onClose={() => setActiveCommentsIssueId(null)}
+        />
       )}
     </div>
   );

@@ -2956,6 +2956,7 @@ export function App() {
             highlightedId={highlightedIssueId}
             currentUserName={currentUserName}
             currentUserRole={currentUserRole}
+            teamMembers={teamMembers}
             canEdit={canCreateOrEdit}
             canDelete={isAdmin}
             onStatusChange={handleStatusChange}
