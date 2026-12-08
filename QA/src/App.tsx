@@ -47,6 +47,7 @@ import { AdminDevSettingsModal } from './components/AdminDevSettingsModal';
 import { UserProfileModal } from './components/UserProfileModal';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { NewSystemAccessModal } from './components/NewSystemAccessModal';
+import { ExportExcelModal } from './components/ExportExcelModal';
 import {
   CommandPaletteActionId,
   isCommandPaletteShortcut,
@@ -288,6 +289,7 @@ export function App() {
   const [isAdminMcpOpen, setIsAdminMcpOpen] = useState<boolean>(false);
   const [isAdminDevSettingsOpen, setIsAdminDevSettingsOpen] = useState<boolean>(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState<boolean>(false);
+  const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
   const [joinRequestsReturnTo, setJoinRequestsReturnTo] = useState<'tools' | 'team' | null>(null);
   const [archiveReturnToTools, setArchiveReturnToTools] = useState<boolean>(false);
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>(() => getStoredTeamMembers());
@@ -1453,8 +1455,8 @@ export function App() {
     [issues]
   );
 
-  // Filtered Issues
-  const filteredIssues = useMemo(() => {
+  // Issues matching active non-status filters (used both for table and for ExportExcelModal scope)
+  const issuesMatchingNonStatusFilters = useMemo(() => {
     return systemIssues
       .filter((issue) => {
         // Quick Presets
@@ -1474,9 +1476,6 @@ export function App() {
         if (platformFilter !== 'ALL' && issue.platform !== platformFilter) {
           return false;
         }
-        if (statusFilter !== 'ALL' && issue.status !== statusFilter) {
-          return false;
-        }
         if (searchQuery.trim()) {
           const q = searchQuery.trim().toLowerCase();
           const inSubject = issue.subject.toLowerCase().includes(q);
@@ -1493,7 +1492,13 @@ export function App() {
         return true;
       })
       .sort((a, b) => b.updatedAt - a.updatedAt);
-  }, [systemIssues, quickPreset, currentUserName, platformFilter, statusFilter, searchQuery]);
+  }, [systemIssues, quickPreset, currentUserName, platformFilter, searchQuery]);
+
+  // Filtered Issues
+  const filteredIssues = useMemo(() => {
+    if (statusFilter === 'ALL') return issuesMatchingNonStatusFilters;
+    return issuesMatchingNonStatusFilters.filter((issue) => issue.status === statusFilter);
+  }, [issuesMatchingNonStatusFilters, statusFilter]);
 
   // Quick Preset Counts
   const myIssuesCount = useMemo(() => {
@@ -1958,56 +1963,7 @@ export function App() {
   );
 
   const handleExportCsv = () => {
-    const headers = [
-      'מערכת',
-      'מזהה תסריט',
-      'פלטפורמה',
-      'נושא התקלה',
-      'מהות השגיאה',
-      'סטטוס',
-      'חומרה',
-      'מדווח',
-      'מספר הערות',
-      'הערה אחרונה'
-    ];
-
-    const sanitizeCsvCell = (rawVal: unknown): string => {
-      let str = String(rawVal ?? '');
-      // Prevent Excel Formula Injection (#NAME? errors) when text starts with =, +, -, @
-      if (/^[=+\-@]/.test(str)) {
-        str = `'${str}`;
-      }
-      return `"${str.replace(/"/g, '""')}"`;
-    };
-
-    const rows = filteredIssues.map((i) => {
-      const lastComment =
-        i.comments.length > 0
-          ? `${i.comments[i.comments.length - 1].author}: ${i.comments[i.comments.length - 1].text}`
-          : '';
-      return [
-        i.system,
-        i.testCaseId,
-        i.platform,
-        i.subject,
-        i.description,
-        i.status,
-        i.severity || 'בינונית',
-        i.createdBy,
-        String(i.comments.length),
-        lastComment
-      ].map(sanitizeCsvCell);
-    });
-
-    const csvContent =
-      '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `STD-${activeSystem}-${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+    setIsExportModalOpen(true);
   };
 
   const resetFilters = () => {
@@ -3081,6 +3037,31 @@ export function App() {
           onClose={() => {
             setSystemToManage(null);
             setSystemToRemove(null);
+          }}
+        />
+      )}
+
+      {/* Excel / CSV Smart Export Modal */}
+      {isExportModalOpen && (
+        <ExportExcelModal
+          systemLabel={activeSystem === 'ALL' ? 'כלל המערכות' : activeSystem}
+          includeSystemColumn={activeSystem === 'ALL' || activeSystem === 'HOME'}
+          allSystemIssues={systemIssues}
+          filteredScopeIssues={issuesMatchingNonStatusFilters}
+          hasActiveNonStatusFilters={
+            Boolean(searchQuery.trim()) || platformFilter !== 'ALL' || quickPreset !== 'ALL'
+          }
+          currentStatusFilter={statusFilter}
+          onClose={() => setIsExportModalOpen(false)}
+          onExportSuccess={({ format, exportedCount, embeddedImagesCount }) => {
+            const imgNote =
+              format === 'xlsx' && embeddedImagesCount && embeddedImagesCount > 0
+                ? ` (${embeddedImagesCount} תמונות הוטמעו)`
+                : '';
+            setLiveToast(
+              `✅ קובץ ${format === 'xlsx' ? 'Excel' : 'CSV'} עם ${exportedCount} תקלות הורד בהצלחה${imgNote}!`
+            );
+            setTimeout(() => setLiveToast(null), 4500);
           }}
         />
       )}

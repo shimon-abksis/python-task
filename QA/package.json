@@ -16,6 +16,7 @@
     "rules:prod": "npx -y firebase-tools@latest deploy --only database --project prod"
   },
   "dependencies": {
+    "exceljs": "^4.4.0",
     "firebase": "^11.3.1",
     "lucide-react": "^0.475.0",
     "mqtt": "^5.16.1",

@@ -599,9 +599,12 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={onExportCsv}
+                onClick={() => {
+                  setShowFiltersPanel(false);
+                  onExportCsv();
+                }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-colors cursor-pointer"
-                title="ייצא את התקלות המסוננות לקובץ Excel / CSV"
+                title="פתח אפשרויות ייצוא ל-Excel / CSV"
               >
                 <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300" aria-hidden="true" />
                 <span>ייצוא Excel</span>
