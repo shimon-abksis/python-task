@@ -31,10 +31,12 @@ import {
   maskMcpTokenForDisplay
 } from '../utils/mcpTokenUtils';
 import { useModalUx } from '../utils/modalViewportAndBack';
+import { getRoleDisplayLabel } from '../utils/roleUtils';
 
 interface McpConnectModalProps {
   currentUserName: string;
   currentUserRole: TeamRole;
+  isTeamLead?: boolean;
   isAdmin: boolean;
   allowedSystems?: string[];
   onOpenAdminMcpSetup?: () => void;
@@ -51,6 +53,7 @@ const DEFAULT_SCRIPT_PATH_PLACEHOLDER = 'C:/Users/YOUR_USER/Downloads/tzavman-mc
 export const McpConnectModal: React.FC<McpConnectModalProps> = ({
   currentUserName,
   currentUserRole,
+  isTeamLead = false,
   isAdmin,
   allowedSystems,
   onOpenAdminMcpSetup,
@@ -140,7 +143,7 @@ export const McpConnectModal: React.FC<McpConnectModalProps> = ({
     document.body.removeChild(a);
   };
 
-  const roleLabel = isAdmin ? 'מנהל מערכת' : currentUserRole === 'dev' ? 'מפתח' : 'בודק QA';
+  const roleLabel = getRoleDisplayLabel(currentUserRole, isTeamLead, isAdmin);
   const canCreateIssues = isAdmin || currentUserRole === 'qa';
   const primaryExampleSystem =
     allowedSystems && allowedSystems.length > 0 ? allowedSystems[0] : 'CARGO';

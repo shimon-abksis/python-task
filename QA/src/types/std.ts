@@ -10,6 +10,7 @@ export interface StdComment {
   id: string;
   author: string;
   role?: TeamRole;
+  isTeamLead?: boolean;
   text: string;
   screenshot?: string;
   createdAt: number;
@@ -28,6 +29,7 @@ export interface SystemChatMessage {
   author: string;
   authorUid?: string;
   authorRole: TeamRole;
+  authorIsTeamLead?: boolean;
   text: string;
   screenshots?: string[];
   reactions?: Record<string, string[]>;
@@ -82,6 +84,7 @@ export interface FirebaseUserProfile {
   username?: string;
   fullName: string;
   role: TeamRole;
+  isTeamLead?: boolean;
   allowedSystems?: string[];
   /** Map of encoded system keys -> true. Enforced by Firebase Security Rules (RTDB). */
   allowedSystemKeys?: Record<string, boolean>;
@@ -293,6 +296,7 @@ export interface JoinRequest {
   rejectedAt?: number;
   rejectedBy?: string;
   approvedRole?: 'qa' | 'dev';
+  approvedIsTeamLead?: boolean;
   approvedSystems?: string[];
   approvedAt?: number;
   approvedBy?: string;

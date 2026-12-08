@@ -21,6 +21,12 @@ import {
 } from 'lucide-react';
 import { JoinRequest } from '../types/std';
 import { MAX_JOIN_REJECTIONS } from '../utils/authHelpers';
+import {
+  JOIN_APPROVAL_ROLE_OPTIONS,
+  JoinApprovalRoleKey,
+  getRoleDisplayLabel,
+  parseTeamRoleKey
+} from '../utils/roleUtils';
 import { useMobileBackHandler, useModalUx } from '../utils/modalViewportAndBack';
 
 export interface PendingUndoRejection {
@@ -39,7 +45,8 @@ interface AdminJoinRequestsModalProps {
   onApproveRequest: (
     req: JoinRequest,
     role: 'qa' | 'dev',
-    allowedSystems?: string[]
+    allowedSystems?: string[],
+    isTeamLead?: boolean
   ) => Promise<{ ok: boolean; error?: string }>;
   onQueueRejectRequest: (req: JoinRequest, reason: string) => void;
   onUndoRejectRequest: (uid: string) => void;
@@ -70,7 +77,7 @@ export const AdminJoinRequestsModal: React.FC<AdminJoinRequestsModalProps> = ({
   onClose
 }) => {
   const [activeTab, setActiveTab] = useState<'pending' | 'history'>('pending');
-  const [roleByUid, setRoleByUid] = useState<Record<string, 'qa' | 'dev'>>({});
+  const [roleByUid, setRoleByUid] = useState<Record<string, JoinApprovalRoleKey>>({});
   const [allSystemsByUid, setAllSystemsByUid] = useState<Record<string, boolean>>({});
   const [selectedSystemsByUid, setSelectedSystemsByUid] = useState<Record<string, string[]>>({});
   const [busyUid, setBusyUid] = useState<string | null>(null);
@@ -106,7 +113,7 @@ export const AdminJoinRequestsModal: React.FC<AdminJoinRequestsModalProps> = ({
     [historyList]
   );
 
-  const getSelectedRole = (uid: string): 'qa' | 'dev' => roleByUid[uid] || 'qa';
+  const getSelectedRole = (uid: string): JoinApprovalRoleKey => roleByUid[uid] || 'qa';
   const getIsAllSystems = (uid: string): boolean => allSystemsByUid[uid] !== false;
   const getSelectedSystems = (uid: string): string[] => selectedSystemsByUid[uid] || [];
 
@@ -122,7 +129,9 @@ export const AdminJoinRequestsModal: React.FC<AdminJoinRequestsModalProps> = ({
   };
 
   const handleApprove = async (req: JoinRequest) => {
-    const chosenRole = getSelectedRole(req.uid);
+    const chosenKey = getSelectedRole(req.uid);
+    const parsedRole = parseTeamRoleKey(chosenKey);
+    const safeRole: 'qa' | 'dev' = parsedRole.role === 'dev' ? 'dev' : 'qa';
     const isAll = getIsAllSystems(req.uid);
     const chosenSystems = isAll ? undefined : getSelectedSystems(req.uid);
 
@@ -136,13 +145,13 @@ export const AdminJoinRequestsModal: React.FC<AdminJoinRequestsModalProps> = ({
 
     setBusyUid(req.uid);
     setFeedbackMsg(null);
-    const res = await onApproveRequest(req, chosenRole, chosenSystems);
+    const res = await onApproveRequest(req, safeRole, chosenSystems, parsedRole.isTeamLead);
     setBusyUid(null);
     if (!res.ok) {
       setFeedbackMsg({ type: 'err', text: res.error || 'אישור הבקשה נכשל.' });
       return;
     }
-    const roleHe = chosenRole === 'dev' ? 'מפתח (Dev)' : 'בודק תוכנה (QA)';
+    const roleHe = getRoleDisplayLabel(safeRole, parsedRole.isTeamLead);
     setFeedbackMsg({
       type: 'ok',
       text: `${req.fullName} אושר/ה בהצלחה כ-${roleHe} ונוספ/ה לצוות!`
@@ -342,6 +351,7 @@ export const AdminJoinRequestsModal: React.FC<AdminJoinRequestsModalProps> = ({
                 {pendingList.map((req) => {
                   const undoItem = undoByUid[req.uid];
                   const selectedRole = getSelectedRole(req.uid);
+                  const parsedSelectedRole = parseTeamRoleKey(selectedRole);
                   const isAllSys = getIsAllSystems(req.uid);
                   const selectedSys = getSelectedSystems(req.uid);
                   const isBusy = busyUid === req.uid;
@@ -434,40 +444,47 @@ export const AdminJoinRequestsModal: React.FC<AdminJoinRequestsModalProps> = ({
                           </div>
                         )}
 
-                      {/* 1. Role Picker (Strictly QA or Dev) */}
+                      {/* 1. Role Picker (QA / QA Lead / Dev / Dev Lead — never Admin) */}
                       <div className="space-y-1.5">
                         <div className="text-[11px] font-extrabold text-slate-700 dark:text-slate-300">
                           בחר תפקיד לאישור:
                         </div>
                         <div className="grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setRoleByUid((prev) => ({ ...prev, [req.uid]: 'qa' }))
-                            }
-                            className={`py-2 px-3 rounded-xl text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 border ${
-                              selectedRole === 'qa'
-                                ? 'bg-sky-600 text-white border-sky-600 shadow-xs'
-                                : 'bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-sky-50 dark:hover:bg-slate-800'
-                            }`}
-                          >
-                            <ShieldCheck className="w-4 h-4" />
-                            <span>בודק תוכנה (QA)</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setRoleByUid((prev) => ({ ...prev, [req.uid]: 'dev' }))
-                            }
-                            className={`py-2 px-3 rounded-xl text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 border ${
-                              selectedRole === 'dev'
-                                ? 'bg-purple-600 text-white border-purple-600 shadow-xs'
-                                : 'bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-purple-50 dark:hover:bg-slate-800'
-                            }`}
-                          >
-                            <Code className="w-4 h-4" />
-                            <span>מפתח (Dev)</span>
-                          </button>
+                          {JOIN_APPROVAL_ROLE_OPTIONS.map((opt) => {
+                            const active = selectedRole === opt.key;
+                            const activeClasses =
+                              opt.key === 'qa_lead'
+                                ? 'bg-violet-600 text-white border-violet-600 shadow-xs'
+                                : opt.key === 'dev_lead'
+                                ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
+                                : opt.key === 'dev'
+                                ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                                : 'bg-sky-600 text-white border-sky-600 shadow-xs';
+                            return (
+                              <button
+                                key={opt.key}
+                                type="button"
+                                onClick={() =>
+                                  setRoleByUid((prev) => ({
+                                    ...prev,
+                                    [req.uid]: opt.key as JoinApprovalRoleKey
+                                  }))
+                                }
+                                className={`py-2 px-3 rounded-xl text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 border ${
+                                  active
+                                    ? activeClasses
+                                    : 'bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                }`}
+                              >
+                                {opt.role === 'dev' ? (
+                                  <Code className="w-4 h-4 shrink-0" />
+                                ) : (
+                                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                                )}
+                                <span className="truncate">{opt.label}</span>
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
 
@@ -520,7 +537,7 @@ export const AdminJoinRequestsModal: React.FC<AdminJoinRequestsModalProps> = ({
                                     onClick={() => toggleSystemForUid(req.uid, sys)}
                                     className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
                                       checked
-                                        ? selectedRole === 'dev'
+                                        ? parsedSelectedRole.role === 'dev'
                                           ? 'bg-purple-600 text-white'
                                           : 'bg-sky-600 text-white'
                                         : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700'
@@ -554,7 +571,7 @@ export const AdminJoinRequestsModal: React.FC<AdminJoinRequestsModalProps> = ({
                           <span>
                             {isBusy
                               ? 'מאשר...'
-                              : `אשר כ${selectedRole === 'dev' ? 'מפתח' : 'בודק QA'}`}
+                              : `אשר כ${getRoleDisplayLabel(parsedSelectedRole.role, parsedSelectedRole.isTeamLead)}`}
                           </span>
                         </button>
 
@@ -614,7 +631,7 @@ export const AdminJoinRequestsModal: React.FC<AdminJoinRequestsModalProps> = ({
                             {isRevokedApproved
                               ? 'אושר בעבר • הוסר מהצוות'
                               : isApproved
-                              ? `אושר (${req.approvedRole === 'dev' ? 'מפתח' : 'בודק QA'})`
+                              ? `אושר (${getRoleDisplayLabel(req.approvedRole, req.approvedIsTeamLead)})`
                               : isBlocked
                               ? `חסום (${req.rejectCount}/${MAX_JOIN_REJECTIONS} דחיות)`
                               : `נדחה (${req.rejectCount}/${MAX_JOIN_REJECTIONS})`}

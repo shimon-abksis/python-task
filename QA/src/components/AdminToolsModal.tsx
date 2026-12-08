@@ -169,7 +169,7 @@ export const AdminToolsModal: React.FC<AdminToolsModalProps> = ({
   const regularSecondaryTools = [
     {
       id: 'report',
-      title: 'דוח התקדמות מנהלים',
+      title: 'דוח התקדמות',
       subtitle: 'גרפים, פילוחים וסיכום כלל המערכות',
       icon: BarChart3,
       iconBg: 'bg-indigo-100 text-indigo-700 border-indigo-200 dark:bg-indigo-950/70 dark:text-indigo-300 dark:border-indigo-800',

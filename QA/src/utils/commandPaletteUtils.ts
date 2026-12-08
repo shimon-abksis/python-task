@@ -97,12 +97,13 @@ export function isSystemAuthorizedForPalette(
 
 export function buildPaletteQuickActions(opts: {
   isAdmin: boolean;
+  isTeamLead?: boolean;
   canCreateOrEdit: boolean;
   activeSystem: string;
   hasMcp: boolean;
   theme: 'light' | 'dark';
 }): CommandPaletteAction[] {
-  const { isAdmin, canCreateOrEdit, activeSystem, hasMcp, theme } = opts;
+  const { isAdmin, isTeamLead = false, canCreateOrEdit, activeSystem, hasMcp, theme } = opts;
   const actions: CommandPaletteAction[] = [];
 
   actions.push({
@@ -161,6 +162,15 @@ export function buildPaletteQuickActions(opts: {
     keywords: 'פרופיל משתמש חשבון profile'
   });
 
+  if (isAdmin || isTeamLead) {
+    actions.push({
+      id: 'admin-report',
+      title: 'דוח התקדמות',
+      subtitle: 'סטטיסטיקות, מוכנות לשחרור ומצב מצגת למערכות המורשות',
+      keywords: 'דוח התקדמות דוח מנהלים סטטיסטיקה סיכום מצגת report'
+    });
+  }
+
   if (isAdmin) {
     actions.push(
       {
@@ -185,13 +195,6 @@ export function buildPaletteQuickActions(opts: {
         adminOnly: true
       },
       {
-        id: 'admin-report',
-        title: 'דוח מנהלים',
-        subtitle: 'סטטיסטיקות וסיכום תקלות רוחבי',
-        keywords: 'דוח מנהלים סטטיסטיקה סיכום report',
-        adminOnly: true
-      },
-      {
         id: 'admin-archive',
         title: 'ארכיון מערכות',
         subtitle: 'שחזור או ניהול מערכות מאורכבות',
@@ -213,6 +216,7 @@ export function buildPaletteQuickActions(opts: {
 
 export interface CommandPaletteSearchInput extends CommandPaletteScopeInput {
   query: string;
+  isTeamLead?: boolean;
   canCreateOrEdit: boolean;
   activeSystem: string;
   hasMcp: boolean;
@@ -223,6 +227,7 @@ export interface CommandPaletteSearchInput extends CommandPaletteScopeInput {
 export function searchCommandPalette(input: CommandPaletteSearchInput): CommandPaletteSearchResult {
   const {
     query,
+    isTeamLead = false,
     canCreateOrEdit,
     activeSystem,
     hasMcp,
@@ -234,6 +239,7 @@ export function searchCommandPalette(input: CommandPaletteSearchInput): CommandP
   const { authorizedSystems, authorizedIssues } = computeAuthorizedPaletteScope(input);
   const allActions = buildPaletteQuickActions({
     isAdmin,
+    isTeamLead,
     canCreateOrEdit,
     activeSystem,
     hasMcp,

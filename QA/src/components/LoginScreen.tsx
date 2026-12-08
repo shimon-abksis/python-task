@@ -33,6 +33,7 @@ export interface AuthenticatedUser {
   lastName: string;
   fullName: string;
   role: TeamRole;
+  isTeamLead?: boolean;
   isAdmin: boolean;
   allowedSystems?: string[];
   uid?: string;
@@ -141,6 +142,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       lastName: lName,
       fullName: cleanFullName,
       role: isAdmin ? 'admin' : profile.role,
+      ...(!isAdmin && profile.isTeamLead ? { isTeamLead: true } : {}),
       isAdmin,
       uid: profile.uid,
       email: profile.email,

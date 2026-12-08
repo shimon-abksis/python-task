@@ -28,6 +28,7 @@ import {
 import { extractImagesFromClipboardEvent } from '../utils/imageUtils';
 import { sanitizeImageUrl } from '../utils/securityUtils';
 import { getMediaInfo, isVideoUrl } from '../utils/mediaUtils';
+import { getRoleBadgeStyle, getRoleDisplayLabel } from '../utils/roleUtils';
 import { MediaThumbnail } from './MediaThumbnail';
 
 interface IssueCardProps {
@@ -338,6 +339,22 @@ export const IssueCard: React.FC<IssueCardProps> = ({
             {visibleComments.map((c) => {
               const isCommentAdmin = c.role === 'admin' || c.author.includes('מנהל');
               const isDev = !isCommentAdmin && (c.role === 'dev' || c.author.includes('מפתח'));
+              const commentRole: TeamRole = isCommentAdmin ? 'admin' : isDev ? 'dev' : 'qa';
+              const commentIsTeamLead = !isCommentAdmin && Boolean(c.isTeamLead);
+              const badgeLabel = commentIsTeamLead
+                ? getRoleDisplayLabel(commentRole, true)
+                : isCommentAdmin
+                ? 'מנהל'
+                : isDev
+                ? 'פיתוח'
+                : 'QA';
+              const badgeClasses = commentIsTeamLead
+                ? getRoleBadgeStyle(commentRole, true).badge
+                : isCommentAdmin
+                ? 'bg-amber-100 dark:bg-amber-900/70 text-amber-800 dark:text-amber-200'
+                : isDev
+                ? 'bg-purple-100 dark:bg-purple-900/70 text-purple-700 dark:text-purple-200'
+                : 'bg-sky-100 dark:bg-sky-900/70 text-sky-700 dark:text-sky-200';
               return (
                 <div
                   key={c.id}
@@ -350,18 +367,12 @@ export const IssueCard: React.FC<IssueCardProps> = ({
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="font-bold text-slate-900 dark:text-slate-100 rtl-safe">{c.author}</span>
                       <span
-                        className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
-                          isCommentAdmin
-                            ? 'bg-amber-100 dark:bg-amber-900/70 text-amber-800 dark:text-amber-200'
-                            : isDev
-                            ? 'bg-purple-100 dark:bg-purple-900/70 text-purple-700 dark:text-purple-200'
-                            : 'bg-sky-100 dark:bg-sky-900/70 text-sky-700 dark:text-sky-200'
-                        }`}
+                        className={`px-1.5 py-0.2 rounded text-[10px] font-bold border border-transparent ${badgeClasses}`}
                       >
-                        {isCommentAdmin ? 'מנהל' : isDev ? 'פיתוח' : 'QA'}
+                        {badgeLabel}
                       </span>
                     </div>
                     <span className="text-[11px] text-slate-400 dark:text-slate-400 font-mono">

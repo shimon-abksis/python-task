@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { StdIssue, SyncStatusInfo, TeamRole } from '../types/std';
 import { useModalUx } from '../utils/modalViewportAndBack';
+import { getRoleBadgeStyle, getRoleDisplayLabel } from '../utils/roleUtils';
 
 export interface AppSidebarProps {
   isDesktopOpen: boolean;
@@ -60,6 +61,7 @@ export interface AppSidebarProps {
   onOpenDevVaultModal: () => void;
   currentUserName: string;
   currentUserRole: TeamRole;
+  isTeamLead?: boolean;
   syncStatus: SyncStatusInfo;
   onManualSync: () => void;
   onOpenProfileModal: () => void;
@@ -141,6 +143,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   onOpenDevVaultModal,
   currentUserName,
   currentUserRole,
+  isTeamLead = false,
   syncStatus,
   onManualSync,
   onOpenProfileModal,
@@ -348,23 +351,12 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   }, [currentUserName]);
 
   const roleMeta = useMemo(() => {
-    if (isAdmin) {
-      return {
-        label: 'מנהל מערכת',
-        badge: 'bg-amber-100/90 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
-      };
-    }
-    if (currentUserRole === 'dev') {
-      return {
-        label: 'צוות פיתוח',
-        badge: 'bg-violet-100/90 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300'
-      };
-    }
+    const effectiveRole: TeamRole = isAdmin ? 'admin' : currentUserRole;
     return {
-      label: 'בודק QA',
-      badge: 'bg-sky-100/90 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300'
+      label: getRoleDisplayLabel(effectiveRole, isTeamLead, isAdmin),
+      badge: getRoleBadgeStyle(effectiveRole, isTeamLead).badge
     };
-  }, [isAdmin, currentUserRole]);
+  }, [isAdmin, currentUserRole, isTeamLead]);
 
   const handleCreateSystem = (e: React.FormEvent) => {
     e.preventDefault();
@@ -402,17 +394,22 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
   // Visibility checks for live search filtering across tools & admin shortcuts
   const showHomeItem = matchesSearch('דף הבית בית ראשי home');
+  const showTeamLeadReportItem =
+    !isAdmin &&
+    Boolean(isTeamLead) &&
+    matchesSearch('דוח התקדמות דוח מנהלים סטטיסטיקה סיכום מצגת report');
   const showMcpItem = Boolean(onOpenMcpModal) && matchesSearch('סוכן ai mcp בוט אוטומציה קלוד antigravity');
   const showNotifItem = matchesSearch('התראות פעמון צליל השתק notifications');
   const showInstallItem = canInstallApp && matchesSearch('התקן כאפליקציה אפליקציה pwa הורדה');
   const showThemeItem = matchesSearch('מצב כהה בהיר לילה יום ערכת נושא theme dark light');
-  const hasVisibleTools = showMcpItem || showNotifItem || showInstallItem || showThemeItem;
+  const hasVisibleTools =
+    showTeamLeadReportItem || showMcpItem || showNotifItem || showInstallItem || showThemeItem;
 
   const adminItemsVisibility = {
     tools: matchesSearch('כלי מנהל ניהול הגדרות admin'),
     team: matchesSearch('ניהול חברי צוות משתמשים הרשאות צוות'),
     join: matchesSearch('בקשות הצטרפות ממתינים אישור'),
-    report: matchesSearch('דוח מנהלים סטטיסטיקה סיכום דוחות'),
+    report: matchesSearch('דוח התקדמות דוח מנהלים סטטיסטיקה סיכום דוחות'),
     archive: matchesSearch('ארכיון מערכות ישנות'),
     vault: matchesSearch('כספת מפתח מפתח קוד dev vault')
   };
@@ -733,6 +730,22 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               כלים והעדפות
             </div>
 
+            {showTeamLeadReportItem && (
+              <button
+                type="button"
+                onClick={() => runAction(onOpenAdminReport)}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-white/85 dark:hover:bg-slate-800/80 border border-transparent hover:border-slate-200/70 dark:hover:border-slate-700/60 transition-all cursor-pointer"
+                title="צפה בדוח ההתקדמות למערכות המורשות שלך"
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                    <BarChart3 className="w-4 h-4" aria-hidden="true" />
+                  </span>
+                  <span>דוח התקדמות</span>
+                </span>
+              </button>
+            )}
+
             {onOpenMcpModal && showMcpItem && (
               <button
                 type="button"
@@ -936,7 +949,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   >
                     <span className="flex items-center gap-2.5">
                       <BarChart3 className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
-                      <span>דוח מנהלים</span>
+                      <span>דוח התקדמות</span>
                     </span>
                   </button>
                 )}
@@ -1176,6 +1189,29 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         </button>
 
         <div className="w-7 h-px bg-slate-200/85 dark:bg-slate-700/75 my-0.5 shrink-0" aria-hidden="true" />
+
+        {/* Progress Report (Non-admin Team Leads only — strictly NO admin tools exposed) */}
+        {!isAdmin && isTeamLead && (
+          <button
+            type="button"
+            onClick={() => {
+              closeOverlayImmediately();
+              onOpenAdminReport();
+            }}
+            onMouseEnter={(e) =>
+              openRailTooltip('progress-report', 'דוח התקדמות', e.currentTarget, 'דוח', 'blue')
+            }
+            onMouseLeave={() => scheduleOverlayClose()}
+            onFocus={(e) =>
+              openRailTooltip('progress-report', 'דוח התקדמות', e.currentTarget, 'דוח', 'blue')
+            }
+            onBlur={() => scheduleOverlayClose()}
+            className="w-10 h-10 rounded-xl flex items-center justify-center tzv-rail-tile text-indigo-600 dark:text-indigo-400 hover:text-blue-600 dark:hover:text-sky-400 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            aria-label="דוח התקדמות"
+          >
+            <BarChart3 className="w-4 h-4" aria-hidden="true" />
+          </button>
+        )}
 
         {/* AI Agent (MCP) */}
         {onOpenMcpModal && (
@@ -1684,7 +1720,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                 >
                   <span className="flex items-center gap-2.5">
                     <BarChart3 className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
-                    <span>דוח מנהלים</span>
+                    <span>דוח התקדמות</span>
                   </span>
                 </button>
 

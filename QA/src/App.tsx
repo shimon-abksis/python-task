@@ -48,6 +48,12 @@ import { UserProfileModal } from './components/UserProfileModal';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { NewSystemAccessModal } from './components/NewSystemAccessModal';
 import { ExportExcelModal } from './components/ExportExcelModal';
+import { SystemActivityModal } from './components/SystemActivityModal';
+import {
+  canAccessProgressReport,
+  computeScopedReportData,
+  getRoleDisplayLabel
+} from './utils/roleUtils';
 import {
   CommandPaletteActionId,
   isCommandPaletteShortcut,
@@ -277,6 +283,8 @@ export function App() {
   const [systemToManage, setSystemToManage] = useState<string | null>(null);
   const [isArchiveModalOpen, setIsArchiveModalOpen] = useState<boolean>(false);
   const [isAdminReportOpen, setIsAdminReportOpen] = useState<boolean>(false);
+  const [reportOpenedFromAdminTools, setReportOpenedFromAdminTools] = useState<boolean>(false);
+  const [isActivityModalOpen, setIsActivityModalOpen] = useState<boolean>(false);
   const [isAdminBackupOpen, setIsAdminBackupOpen] = useState<boolean>(false);
   const [isTeamModalOpen, setIsTeamModalOpen] = useState<boolean>(false);
   const [isAdminSecurityOpen, setIsAdminSecurityOpen] = useState<boolean>(false);
@@ -392,12 +400,36 @@ export function App() {
   const [chatInitialLastReadAt, setChatInitialLastReadAt] = useState<number>(0);
   const [chatDraftSeed, setChatDraftSeed] = useState<{ tag: string; nonce: number } | null>(null);
 
+  // Find current logged in member's record to get latest allowed systems & team-lead status in real-time
+  const currentMember = useMemo(() => {
+    if (!authUser) return null;
+    return teamMembers.find(
+      (m) =>
+        (authUser.uid && m.uid && m.uid === authUser.uid) ||
+        m.fullName.trim().toLowerCase() === authUser.fullName.trim().toLowerCase()
+    );
+  }, [authUser, teamMembers]);
+
   const isAdmin = Boolean(authUser?.isAdmin);
   const currentUserName = authUser?.fullName || 'חבר צוות';
   const currentUserRole = isAdmin ? 'admin' : authUser?.role || 'qa';
-  const userTeamTitle = isAdmin ? 'מנהל מערכת' : currentUserRole === 'dev' ? 'צוות פיתוח' : 'צוות בדיקות';
+  const currentUserIsTeamLead =
+    !isAdmin &&
+    Boolean(
+      currentMember
+        ? syncStatus.connected
+          ? currentMember.isTeamLead
+          : currentMember.isTeamLead || authUser?.isTeamLead
+        : authUser?.isTeamLead
+    );
+  const canViewProgressReport = canAccessProgressReport(
+    currentUserRole,
+    currentUserIsTeamLead,
+    isAdmin
+  );
+  const userTeamTitle = getRoleDisplayLabel(currentUserRole, currentUserIsTeamLead, isAdmin);
   const formattedUserDisplay = `${currentUserName} ${userTeamTitle}`;
-  // QA testers and Admins can create/edit issues; Developers (1111) only update status and add comments
+  // QA testers (including QA Team Leads) and Admins can create/edit issues; Developers (including Dev Team Leads) only update status and add comments
   const canCreateOrEdit = Boolean(authUser && (authUser.isAdmin || authUser.role === 'qa'));
 
   const activeSystemRef = useRef<string>(activeSystem);
@@ -420,6 +452,11 @@ export function App() {
     if (!authUser || !authUser.isAdmin) {
       setIsDevVaultUnlocked(false);
       setIsAdminDevSettingsOpen(false);
+    }
+    if (!authUser) {
+      setIsAdminReportOpen(false);
+      setReportOpenedFromAdminTools(false);
+      setIsActivityModalOpen(false);
     }
   }, [authUser]);
 
@@ -480,6 +517,7 @@ export function App() {
         lastName: parts.slice(1).join(' ') || '',
         fullName: profile.fullName.trim(),
         role: isServerAdmin ? 'admin' : profile.role,
+        ...(!isServerAdmin && profile.isTeamLead ? { isTeamLead: true } : {}),
         isAdmin: isServerAdmin,
         uid: profile.uid,
         email: profile.email,
@@ -497,12 +535,7 @@ export function App() {
     });
 
     const unsubRealtimeApproval = syncService.subscribeRealtimeApproval((approvedProfile) => {
-      const roleHe =
-        approvedProfile.role === 'admin'
-          ? 'מנהל מערכת'
-          : approvedProfile.role === 'dev'
-          ? 'מפתח (צוות פיתוח)'
-          : 'בודק תוכנה (צוות QA)';
+      const roleHe = getRoleDisplayLabel(approvedProfile.role, approvedProfile.isTeamLead);
       setLiveToast(`🎉 אושרת למערכת ע״י המנהל בתור ${roleHe}! ברוך הבא לצב מן!`);
       setTimeout(() => setLiveToast(null), 7000);
       const activePrefs = loadNotificationPreferences();
@@ -699,6 +732,8 @@ export function App() {
         isAdminMcpOpen ||
         isAdminDevSettingsOpen ||
         isProfileModalOpen ||
+        isExportModalOpen ||
+        isActivityModalOpen ||
         isChatDrawerOpen ||
         systemToManage
       ) {
@@ -763,6 +798,8 @@ export function App() {
     isAdminMcpOpen,
     isAdminDevSettingsOpen,
     isProfileModalOpen,
+    isExportModalOpen,
+    isActivityModalOpen,
     isChatDrawerOpen,
     systemToManage,
     activeSystem,
@@ -941,9 +978,10 @@ export function App() {
   const handleApproveJoinRequest = async (
     req: JoinRequest,
     role: 'qa' | 'dev',
-    allowedSystems?: string[]
+    allowedSystems?: string[],
+    isTeamLead: boolean = false
   ): Promise<{ ok: boolean; error?: string }> => {
-    const res = await syncService.approveJoinRequest(req, role, allowedSystems);
+    const res = await syncService.approveJoinRequest(req, role, allowedSystems, isTeamLead);
     if (!res.ok) return res;
 
     // Automatically add/update approved member inside workspace teamMembers without EVER overwriting another user's UID!
@@ -963,6 +1001,7 @@ export function App() {
               ...m,
               fullName: cleanName,
               role,
+              isTeamLead: isTeamLead ? true : undefined,
               uid: req.uid,
               allowedSystems: scopedSystems
             }
@@ -975,13 +1014,14 @@ export function App() {
           id: `tm-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
           fullName: cleanName,
           role,
+          ...(isTeamLead ? { isTeamLead: true } : {}),
           uid: req.uid,
           allowedSystems: scopedSystems
         }
       ];
     }
     handleSaveTeamMembers(nextMembers);
-    const roleHe = role === 'dev' ? 'מפתח (Dev)' : 'בודק תוכנה (QA)';
+    const roleHe = getRoleDisplayLabel(role, isTeamLead);
     setLiveToast(`✅ ${cleanName} אושר/ה בהצלחה כ-${roleHe}!`);
     setTimeout(() => setLiveToast(null), 4500);
     return { ok: true };
@@ -1288,16 +1328,6 @@ export function App() {
     );
   };
 
-  // Find current logged in member's record to get latest allowed systems in real-time
-  const currentMember = useMemo(() => {
-    if (!authUser) return null;
-    return teamMembers.find(
-      (m) =>
-        (authUser.uid && m.uid && m.uid === authUser.uid) ||
-        m.fullName.trim().toLowerCase() === authUser.fullName.trim().toLowerCase()
-    );
-  }, [authUser, teamMembers]);
-
   // If user has allowedSystems defined, restrict systems (applies to both Dev and QA)
   const userAllowedSystems = useMemo(() => {
     if (!authUser || authUser.isAdmin) {
@@ -1318,6 +1348,19 @@ export function App() {
       : systems.filter((s) => userAllowedSystems.includes(s));
     return sortSystemsByRecency(allowed, recentSystemsMap);
   }, [systems, userAllowedSystems, recentSystemsMap]);
+
+  // Strict defense-in-depth scope for Progress Report (active authorized systems & issues ONLY — never leaks unauthorized or archived systems!)
+  const scopedReportData = useMemo(
+    () =>
+      computeScopedReportData({
+        allSystems: systems,
+        archivedSystems,
+        allIssues: issues,
+        isAdmin,
+        userAllowedSystems
+      }),
+    [systems, archivedSystems, issues, isAdmin, userAllowedSystems]
+  );
 
   useEffect(() => {
     allowedSystemsRef.current = userAllowedSystems;
@@ -1596,6 +1639,7 @@ export function App() {
           id: `c-${Date.now()}`,
           author: formattedUserDisplay,
           role: currentUserRole,
+          ...(currentUserIsTeamLead ? { isTeamLead: true } : {}),
           text: formData.initialComment,
           createdAt: Date.now()
         });
@@ -1743,6 +1787,7 @@ export function App() {
       id: `c-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
       author: formattedUserDisplay,
       role: currentUserRole,
+      ...(currentUserIsTeamLead ? { isTeamLead: true } : {}),
       text,
       screenshot,
       createdAt: Date.now()
@@ -1891,6 +1936,26 @@ export function App() {
     [visibleSystems, handleSelectSystem]
   );
 
+  const handleSelectIssueFromActivity = useCallback(
+    (issueId: string) => {
+      setIsActivityModalOpen(false);
+      const isCurrentlyVisible = filteredIssues.some((iss) => iss.id === issueId);
+      if (!isCurrentlyVisible) {
+        setSearchQuery('');
+        setPlatformFilter('ALL');
+        setStatusFilter('ALL');
+        setQuickPreset('ALL');
+      }
+      setHighlightedIssueId(issueId);
+      setTimeout(() => setHighlightedIssueId(null), 4500);
+      setTimeout(() => {
+        const el = document.getElementById(`issue-item-${issueId}`);
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 160);
+    },
+    [filteredIssues]
+  );
+
   const handleCommandPaletteAction = useCallback(
     (actionId: CommandPaletteActionId) => {
       switch (actionId) {
@@ -1936,7 +2001,10 @@ export function App() {
           }
           break;
         case 'admin-report':
-          if (isAdmin) setIsAdminReportOpen(true);
+          if (canViewProgressReport) {
+            setReportOpenedFromAdminTools(false);
+            setIsAdminReportOpen(true);
+          }
           break;
         case 'admin-archive':
           if (isAdmin) {
@@ -1955,6 +2023,7 @@ export function App() {
     [
       activeSystem,
       canCreateOrEdit,
+      canViewProgressReport,
       handleOpenSystemChat,
       handleSelectSystem,
       isAdmin,
@@ -2541,7 +2610,10 @@ export function App() {
             }
           }}
           onOpenAdminReport={() => {
-            if (isAdmin) setIsAdminReportOpen(true);
+            if (canViewProgressReport) {
+              setReportOpenedFromAdminTools(false);
+              setIsAdminReportOpen(true);
+            }
           }}
           onOpenArchiveModal={() => {
             if (isAdmin) {
@@ -2557,6 +2629,7 @@ export function App() {
           }}
           currentUserName={currentUserName}
           currentUserRole={currentUserRole}
+          isTeamLead={currentUserIsTeamLead}
           syncStatus={syncStatus}
           onManualSync={() => {
             syncService.requestManualSync();
@@ -2900,6 +2973,7 @@ export function App() {
               setLightboxData({ images, index, title })
             }
             onDiscussInChat={handleDiscussIssueInChat}
+            onOpenActivityLog={() => setIsActivityModalOpen(true)}
           />
         )}
           </>
@@ -2914,6 +2988,7 @@ export function App() {
           isChatDrawerOpen ||
           isMobileSidebarOpen ||
           isCommandPaletteOpen ||
+          isActivityModalOpen ||
           Boolean(newSystemAccessTarget) ||
           Boolean(lightboxData)
         }
@@ -3183,21 +3258,42 @@ export function App() {
         </div>
       )}
 
-      {/* Admin Executive QA Progress Report Modal (Admin Only) */}
-      {isAdminReportOpen && isAdmin && (
+      {/* Progress Report Modal (Admins + QA/Dev Team Leads — strictly scoped to authorized active systems only!) */}
+      {isAdminReportOpen && canViewProgressReport && (
         <AdminReportModal
-          systems={systems}
-          issues={issues.filter((i) => !archivedSystems.includes(i.system))}
-          initialSystem={activeSystem}
-          onBack={() => {
+          systems={scopedReportData.systems}
+          issues={scopedReportData.issues}
+          initialSystem={
+            scopedReportData.systems.includes(activeSystem) ? activeSystem : 'ALL'
+          }
+          onBack={
+            isAdmin && reportOpenedFromAdminTools
+              ? () => {
+                  setIsAdminReportOpen(false);
+                  setReportOpenedFromAdminTools(false);
+                  setAdminToolsInitialView('main');
+                  setIsAdminToolsOpen(true);
+                }
+              : undefined
+          }
+          onClose={() => {
             setIsAdminReportOpen(false);
-            setAdminToolsInitialView('main');
-            setIsAdminToolsOpen(true);
+            setReportOpenedFromAdminTools(false);
           }}
-          onClose={() => setIsAdminReportOpen(false)}
           onOpenLightbox={(images, index, title) =>
             setLightboxData({ images, index, title })
           }
+        />
+      )}
+
+      {/* System Activity History Modal ("שינויים אחרונים" — scoped strictly to active authorized system issues) */}
+      {isActivityModalOpen && activeSystem !== 'HOME' && (
+        <SystemActivityModal
+          systemName={activeSystem}
+          systemIssues={systemIssues}
+          teamMembers={teamMembers}
+          onSelectIssue={handleSelectIssueFromActivity}
+          onClose={() => setIsActivityModalOpen(false)}
         />
       )}
 
@@ -3301,7 +3397,10 @@ export function App() {
           isDevVaultUnlocked={isDevVaultUnlocked}
           onUnlockDevVault={() => setIsDevVaultUnlocked(true)}
           onLockDevVault={() => setIsDevVaultUnlocked(false)}
-          onOpenReport={() => setIsAdminReportOpen(true)}
+          onOpenReport={() => {
+            setReportOpenedFromAdminTools(true);
+            setIsAdminReportOpen(true);
+          }}
           onOpenBackup={() => setIsAdminBackupOpen(true)}
           onOpenTeam={() => setIsTeamModalOpen(true)}
           onOpenJoinRequests={() => {
@@ -3327,6 +3426,7 @@ export function App() {
           fullName={currentUserName}
           email={authUser.email}
           role={currentUserRole}
+          isTeamLead={currentUserIsTeamLead}
           isAdmin={isAdmin}
           visibleSystems={visibleSystems}
           isAllSystemsAccess={isAdmin || !userAllowedSystems}
@@ -3356,6 +3456,7 @@ export function App() {
         <McpConnectModal
           currentUserName={currentUserName}
           currentUserRole={currentUserRole}
+          isTeamLead={currentUserIsTeamLead}
           isAdmin={isAdmin}
           allowedSystems={userAllowedSystems || undefined}
           onOpenAdminMcpSetup={
@@ -3502,6 +3603,7 @@ export function App() {
               system: activeSystem,
               author: currentUserName,
               authorRole: currentUserRole,
+              authorIsTeamLead: currentUserIsTeamLead,
               text,
               screenshots,
               mentions
@@ -3543,6 +3645,7 @@ export function App() {
           issues={issues}
           activeSystem={activeSystem}
           isAdmin={isAdmin}
+          isTeamLead={currentUserIsTeamLead}
           canCreateOrEdit={canCreateOrEdit}
           userAllowedSystems={userAllowedSystems}
           hasMcp={true}

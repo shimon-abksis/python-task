@@ -36,6 +36,7 @@ import {
   parseMessageTokens
 } from '../utils/chatUtils';
 import { getMediaInfo } from '../utils/mediaUtils';
+import { getRoleBadgeStyle, getRoleDisplayLabel } from '../utils/roleUtils';
 import { MediaThumbnail } from './MediaThumbnail';
 import { useModalUx } from '../utils/modalViewportAndBack';
 
@@ -69,25 +70,10 @@ interface SystemChatDrawerProps {
 
 const QUICK_REACTIONS = ['👍', '✅', '👀'];
 
-function getRoleLabel(role: TeamRole): { text: string; badgeClass: string } {
-  if (role === 'admin') {
-    return {
-      text: 'מנהל',
-      badgeClass:
-        'bg-purple-100 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800'
-    };
-  }
-  if (role === 'dev') {
-    return {
-      text: 'מפתח',
-      badgeClass:
-        'bg-sky-100 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800'
-    };
-  }
+function getRoleLabel(role: TeamRole, isTeamLead?: boolean): { text: string; badgeClass: string } {
   return {
-    text: 'בודק',
-    badgeClass:
-      'bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
+    text: getRoleDisplayLabel(role, isTeamLead),
+    badgeClass: getRoleBadgeStyle(role, isTeamLead).badge
   };
 }
 
@@ -168,6 +154,16 @@ export const SystemChatDrawer: React.FC<SystemChatDrawerProps> = ({
     return found ? found.id : null;
   }, [messages, initialLastReadAt, currentUserName]);
 
+  const memberLeadByName = useMemo(() => {
+    const map = new Map<string, boolean>();
+    for (const m of teamMembers) {
+      if (m.fullName) {
+        map.set(m.fullName.trim().toLowerCase(), Boolean(m.isTeamLead && m.role !== 'admin'));
+      }
+    }
+    return map;
+  }, [teamMembers]);
+
   // Autocomplete candidates for @mention or #issue
   const pickerItems = useMemo(() => {
     if (!activePicker) return [];
@@ -179,7 +175,7 @@ export const SystemChatDrawer: React.FC<SystemChatDrawerProps> = ({
         .map((m) => ({
           id: m.id,
           label: m.fullName,
-          sublabel: getRoleLabel(m.role).text,
+          sublabel: getRoleLabel(m.role, m.isTeamLead).text,
           insertValue: `@${m.fullName} `
         }));
     }
@@ -621,7 +617,9 @@ export const SystemChatDrawer: React.FC<SystemChatDrawerProps> = ({
               const isMine = msg.author.trim().toLowerCase() === normalizedSelf;
               const isDeleted = Boolean(msg.deletedAt);
               const mentionsMe = !isMine && !isDeleted && doesMessageMentionUser(msg, currentUserName);
-              const roleBadge = getRoleLabel(msg.authorRole);
+              const resolvedAuthorIsLead =
+                msg.authorIsTeamLead ?? memberLeadByName.get(msg.author.trim().toLowerCase()) ?? false;
+              const roleBadge = getRoleLabel(msg.authorRole, resolvedAuthorIsLead);
               const tokens = parseMessageTokens(msg.text || '', teamMemberNames);
 
               return (

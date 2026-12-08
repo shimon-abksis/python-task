@@ -18,6 +18,7 @@ import {
   getAutomaticAccessReason,
   hasAutomaticSystemAccess
 } from '../utils/newSystemAccessUtils';
+import { getRoleBadgeStyle, getRoleDisplayLabel } from '../utils/roleUtils';
 
 export interface NewSystemAccessModalProps {
   systemName: string;
@@ -84,11 +85,8 @@ export const NewSystemAccessModal: React.FC<NewSystemAccessModalProps> = ({
     return emailLookup.byName.get(member.fullName.trim().toLowerCase()) || '';
   };
 
-  const getRoleLabel = (member: TeamMember): string => {
-    if (member.role === 'admin' || member.isSuperAdmin) return 'מנהל מערכת';
-    if (member.role === 'dev') return 'צוות פיתוח';
-    return 'בודק QA';
-  };
+  const getRoleLabel = (member: TeamMember): string =>
+    getRoleDisplayLabel(member.role, member.isTeamLead, member.isSuperAdmin);
 
   const filteredMembers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -101,7 +99,8 @@ export const NewSystemAccessModal: React.FC<NewSystemAccessModalProps> = ({
         m.fullName.toLowerCase().includes(q) ||
         email.includes(q) ||
         roleHe.includes(q) ||
-        roleEn.includes(q)
+        roleEn.includes(q) ||
+        (Boolean(m.isTeamLead) && (q.includes('רשצ') || q.includes('רש״צ') || q.includes('ראש צוות')))
       );
     });
     // Show selectable (restricted) members first so admin sees immediately who needs access!
@@ -340,12 +339,11 @@ export const NewSystemAccessModal: React.FC<NewSystemAccessModalProps> = ({
                           {member.fullName}
                         </span>
                         <span
-                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold ${
-                            member.role === 'admin' || member.isSuperAdmin
-                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
-                              : member.role === 'dev'
-                              ? 'bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300'
-                              : 'bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300'
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border ${
+                            getRoleBadgeStyle(
+                              member.isSuperAdmin ? 'admin' : member.role,
+                              member.isTeamLead
+                            ).badge
                           }`}
                         >
                           {member.role === 'admin' || member.isSuperAdmin ? (

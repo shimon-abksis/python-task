@@ -125,6 +125,7 @@ import {
   getStoredTeamMembers,
   mergeCloudTeamMembers
 } from '../utils/teamMembers';
+import { getRoleDisplayLabel } from '../utils/roleUtils';
 
 export interface SyncStatePayload {
   systems: string[];
@@ -175,6 +176,9 @@ function stripUndefinedChatFields(msg: SystemChatMessage): Record<string, any> {
   };
   if (msg.authorUid) {
     clean.authorUid = msg.authorUid;
+  }
+  if (msg.authorIsTeamLead && msg.authorRole !== 'admin') {
+    clean.authorIsTeamLead = true;
   }
   if (Array.isArray(msg.screenshots) && msg.screenshots.length > 0) {
     clean.screenshots = msg.screenshots;
@@ -715,6 +719,7 @@ class RealtimeSyncService {
     system: string;
     author: string;
     authorRole: SystemChatMessage['authorRole'];
+    authorIsTeamLead?: boolean;
     text: string;
     screenshots?: string[];
     mentions?: string[];
@@ -726,6 +731,7 @@ class RealtimeSyncService {
       author: input.author,
       ...(this.firebaseUser?.uid ? { authorUid: this.firebaseUser.uid } : {}),
       authorRole: input.authorRole,
+      ...(input.authorIsTeamLead && input.authorRole !== 'admin' ? { authorIsTeamLead: true } : {}),
       text: input.text,
       screenshots: Array.isArray(input.screenshots) ? input.screenshots : [],
       reactions: {},
@@ -1526,6 +1532,7 @@ class RealtimeSyncService {
         email: data.email,
         fullName: String(data.fullName).trim(),
         role: data.role,
+        ...(data.isTeamLead && data.role !== 'admin' ? { isTeamLead: true } : {}),
         ...access,
         isSuperAdmin: Boolean(data.isSuperAdmin),
         updatedAt: data.updatedAt
@@ -1980,6 +1987,7 @@ class RealtimeSyncService {
       ...(raw.approvedRole === 'qa' || raw.approvedRole === 'dev'
         ? { approvedRole: raw.approvedRole }
         : {}),
+      ...(raw.approvedIsTeamLead === true ? { approvedIsTeamLead: true } : {}),
       ...(Array.isArray(raw.approvedSystems) ? { approvedSystems: raw.approvedSystems } : {}),
       ...(raw.approvedAt ? { approvedAt: Number(raw.approvedAt) } : {}),
       ...(raw.approvedBy ? { approvedBy: String(raw.approvedBy) } : {})
@@ -2028,6 +2036,7 @@ class RealtimeSyncService {
         email: data.email || this.firebaseUser?.email || undefined,
         fullName: String(data.fullName).trim(),
         role: data.role,
+        ...(data.isTeamLead && data.role !== 'admin' ? { isTeamLead: true } : {}),
         ...access,
         isSuperAdmin: Boolean(data.isSuperAdmin),
         updatedAt: data.updatedAt
@@ -2486,7 +2495,8 @@ class RealtimeSyncService {
   public async approveJoinRequest(
     req: JoinRequest,
     role: 'qa' | 'dev',
-    allowedSystems?: string[]
+    allowedSystems?: string[],
+    isTeamLead: boolean = false
   ): Promise<{ ok: boolean; error?: string }> {
     if (!this.activeFirebaseConfig || this.firebaseUserProfile?.role !== 'admin') {
       return { ok: false, error: 'פעולה זו מותרת למנהל מערכת בלבד.' };
@@ -2500,12 +2510,14 @@ class RealtimeSyncService {
     const scopedSystems =
       Array.isArray(allowedSystems) && allowedSystems.length > 0 ? allowedSystems : undefined;
     const accessFields = buildProfileAccessFields(role, scopedSystems);
+    const leadFlag = Boolean(isTeamLead);
     const newProfile: FirebaseUserProfile = {
       uid: req.uid,
       email: req.email,
       ...(req.username ? { username: req.username } : {}),
       fullName: req.fullName.trim(),
       role,
+      ...(leadFlag ? { isTeamLead: true } : {}),
       ...accessFields,
       isSuperAdmin: false,
       updatedAt: now
@@ -2515,6 +2527,7 @@ class RealtimeSyncService {
       ...req,
       status: 'approved',
       approvedRole: role,
+      ...(leadFlag ? { approvedIsTeamLead: true } : {}),
       ...(scopedSystems ? { approvedSystems: scopedSystems } : {}),
       approvedAt: now,
       approvedBy: adminName,
@@ -2533,7 +2546,7 @@ class RealtimeSyncService {
       if (newProfile.fullName && req.email) {
         await this.registerUsernameMapping(newProfile.fullName, req.email, req.uid);
       }
-      const roleHe = role === 'dev' ? 'מפתח (Dev)' : 'בודק תוכנה (QA)';
+      const roleHe = getRoleDisplayLabel(role, leadFlag);
       this.recordAuditEvent(
         `אישור בקשת הצטרפות (${roleHe}): ${req.fullName}`,
         'team',
@@ -2706,7 +2719,8 @@ class RealtimeSyncService {
     password: string,
     fullName: string,
     role: TeamRole,
-    allowedSystems?: string[]
+    allowedSystems?: string[],
+    isTeamLead: boolean = false
   ): Promise<{ ok: boolean; uid?: string; normalizedEmail?: string; error?: string }> {
     if (!this.activeFirebaseConfig) {
       return { ok: false, error: 'Firebase אינו מחובר.' };
@@ -2742,11 +2756,13 @@ class RealtimeSyncService {
       await signOut(secondaryAuth).catch(() => {});
 
       const accessFields = buildProfileAccessFields(role, allowedSystems);
+      const leadFlag = Boolean(isTeamLead && role !== 'admin');
       const profile: FirebaseUserProfile = {
         uid: newUid,
         email: cleanEmail,
         fullName: cleanName,
         role,
+        ...(leadFlag ? { isTeamLead: true } : {}),
         ...accessFields,
         ...(role === 'admin' ? { isSuperAdmin: false } : {}),
         updatedAt: Date.now()
@@ -2761,7 +2777,7 @@ class RealtimeSyncService {
       await this.registerUsernameMapping(profile.fullName, cleanEmail, newUid);
 
       this.recordAuditEvent(
-        `יצירת חשבון Firebase Auth חדש (${role}) עבור ${cleanName}`,
+        `יצירת חשבון Firebase Auth חדש (${getRoleDisplayLabel(role, leadFlag)}) עבור ${cleanName}`,
         'team',
         cleanEmail
       );
@@ -3578,6 +3594,7 @@ class RealtimeSyncService {
               email: data.email,
               fullName: data.fullName.trim(),
               role: data.role,
+              ...(data.isTeamLead && data.role !== 'admin' ? { isTeamLead: true } : {}),
               allowedSystems: data.allowedSystems,
               allowedSystemKeys: data.allowedSystemKeys,
               allSystems: data.allSystems,
@@ -3599,6 +3616,7 @@ class RealtimeSyncService {
                 email: data.email,
                 fullName: data.fullName.trim(),
                 role: data.role,
+                ...(data.isTeamLead && data.role !== 'admin' ? { isTeamLead: true } : {}),
                 allowedSystems: data.allowedSystems,
                 allowedSystemKeys: data.allowedSystemKeys,
                 allSystems: data.allSystems,
@@ -3681,6 +3699,7 @@ class RealtimeSyncService {
           email: targetProfile.email,
           fullName: m.fullName.trim(),
           role: m.role,
+          ...(m.isTeamLead && m.role !== 'admin' ? { isTeamLead: true } : {}),
           ...access,
           isSuperAdmin: Boolean(m.isSuperAdmin || (m.role === 'admin' && targetProfile.isSuperAdmin)),
           updatedAt: Date.now()

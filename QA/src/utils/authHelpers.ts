@@ -1,5 +1,6 @@
 import type { TeamRole } from '../types/std';
 import { envStorageKey } from './appEnv.ts';
+import { getRoleDisplayLabel } from './roleUtils.ts';
 
 const LAST_LOGIN_IDENTIFIER_KEY = envStorageKey('tzavman_last_login_identifier_v1');
 export const DEFAULT_SHORT_LOGIN_DOMAIN = 'gmail.com';
@@ -159,14 +160,10 @@ export function buildWhatsAppInviteMessage(input: {
   email: string;
   password: string;
   role: TeamRole;
+  isTeamLead?: boolean;
   appUrl?: string;
 }): string {
-  const roleLabel =
-    input.role === 'admin'
-      ? 'מנהל מערכת'
-      : input.role === 'dev'
-      ? 'מפתח (צוות פיתוח)'
-      : 'בודק תוכנה (צוות QA)';
+  const roleLabel = getRoleDisplayLabel(input.role, input.isTeamLead);
   const url =
     input.appUrl ||
     (typeof window !== 'undefined'

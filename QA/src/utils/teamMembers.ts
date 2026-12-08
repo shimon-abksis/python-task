@@ -7,6 +7,7 @@ export interface TeamMember {
   id: string;
   fullName: string;
   role: TeamRole;
+  isTeamLead?: boolean;
   isSuperAdmin?: boolean;
   allowedSystems?: string[];
   /** Firebase Auth uid linked to this member (set when provisioned via Firebase Auth). */
@@ -80,6 +81,7 @@ export function mergeCloudTeamMembers(cloudMembers: TeamMember[]): TeamMember[] 
           id: m.id || `tm-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
           fullName: m.fullName.trim(),
           role: m.role || 'qa',
+          ...(m.isTeamLead && m.role !== 'admin' ? { isTeamLead: true } : {}),
           isSuperAdmin: Boolean(m.isSuperAdmin),
           ...(typeof m.uid === 'string' && m.uid ? { uid: m.uid } : {}),
           allowedSystems:

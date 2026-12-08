@@ -249,10 +249,10 @@ export const AdminReportModal: React.FC<AdminReportModalProps> = ({
             </div>
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-extrabold truncate">
-                דוח התקדמות מנהלים – צב מן
+                דוח התקדמות – צב מן
               </h2>
               <p className="text-[11px] text-slate-400 hidden xl:block">
-                תמונת מצב ניהולית, מוכנות לשחרור ומצב מצגת לטלוויזיה
+                תמונת מצב, מוכנות לשחרור ומצב מצגת לטלוויזיה
               </p>
             </div>
           </div>

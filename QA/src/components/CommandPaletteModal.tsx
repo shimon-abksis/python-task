@@ -35,6 +35,7 @@ export interface CommandPaletteModalProps {
   issues: StdIssue[];
   activeSystem: string;
   isAdmin: boolean;
+  isTeamLead?: boolean;
   canCreateOrEdit: boolean;
   userAllowedSystems: string[] | null;
   hasMcp: boolean;
@@ -51,6 +52,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   issues,
   activeSystem,
   isAdmin,
+  isTeamLead = false,
   canCreateOrEdit,
   userAllowedSystems,
   hasMcp,
@@ -83,6 +85,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         archivedSystems,
         issues,
         isAdmin,
+        isTeamLead,
         userAllowedSystems,
         canCreateOrEdit,
         activeSystem,
@@ -95,6 +98,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       archivedSystems,
       issues,
       isAdmin,
+      isTeamLead,
       userAllowedSystems,
       canCreateOrEdit,
       activeSystem,

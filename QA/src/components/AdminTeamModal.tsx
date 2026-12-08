@@ -29,7 +29,15 @@ import {
   Loader2
 } from 'lucide-react';
 import { TeamMember } from '../utils/teamMembers';
-import { FirebaseUserProfile, TeamRole } from '../types/std';
+import { FirebaseUserProfile } from '../types/std';
+import {
+  TEAM_ROLE_OPTIONS,
+  TeamRoleSelectionKey,
+  getRoleBadgeStyle,
+  getRoleDisplayLabel,
+  getTeamRoleKey,
+  parseTeamRoleKey
+} from '../utils/roleUtils';
 import { syncService } from '../services/syncService';
 import { buildWhatsAppInviteMessage, normalizeLoginEmail } from '../utils/authHelpers';
 import { useMobileBackHandler, useModalUx } from '../utils/modalViewportAndBack';
@@ -104,7 +112,8 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
 
   // Form state for adding new member (Tab 2)
   const [newFullName, setNewFullName] = useState('');
-  const [newRole, setNewRole] = useState<TeamRole>('qa');
+  const [newRoleKey, setNewRoleKey] = useState<TeamRoleSelectionKey>('qa');
+  const { role: newRole, isTeamLead: newIsTeamLead } = parseTeamRoleKey(newRoleKey);
   const [newSystemsMode, setNewSystemsMode] = useState<'all' | 'specific'>('all');
   const [newAllowedSystems, setNewAllowedSystems] = useState<string[]>([]);
   const [newAuthEmail, setNewAuthEmail] = useState('');
@@ -137,7 +146,8 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
   // Editing state for an existing member
   const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
   const [editingFullName, setEditingFullName] = useState<string>('');
-  const [editingRole, setEditingRole] = useState<TeamRole>('qa');
+  const [editingRoleKey, setEditingRoleKey] = useState<TeamRoleSelectionKey>('qa');
+  const { role: editingRole, isTeamLead: editingIsTeamLead } = parseTeamRoleKey(editingRoleKey);
   const [editingAllowedSystems, setEditingAllowedSystems] = useState<string[]>([]);
   const [editingAuthEmail, setEditingAuthEmail] = useState<string>('');
   const [editingAuthPassword, setEditingAuthPassword] = useState<string>('');
@@ -189,7 +199,13 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
       if (roleFilter !== 'ALL' && m.role !== roleFilter) return false;
       if (!q) return true;
       const memberEmail = (getMemberEmail(m) || '').toLowerCase();
-      return m.fullName.toLowerCase().includes(q) || memberEmail.includes(q);
+      const roleLabel = getRoleDisplayLabel(m.role, m.isTeamLead, m.isSuperAdmin).toLowerCase();
+      return (
+        m.fullName.toLowerCase().includes(q) ||
+        memberEmail.includes(q) ||
+        roleLabel.includes(q) ||
+        (Boolean(m.isTeamLead) && (q.includes('רשצ') || q.includes('רש״צ') || q.includes('ראש צוות')))
+      );
     });
   }, [systemFilteredMembers, roleFilter, searchQuery, emailByMemberKey]);
 
@@ -250,7 +266,8 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
         newAuthPassword,
         cleanName,
         newRole,
-        effectiveAllowedSystems.length > 0 ? effectiveAllowedSystems : undefined
+        effectiveAllowedSystems.length > 0 ? effectiveAllowedSystems : undefined,
+        newIsTeamLead
       );
       setIsProvisioningAuth(false);
       if (!provRes.ok) {
@@ -265,7 +282,8 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
           fullName: cleanName,
           email: provisionedEmail,
           password: newAuthPassword,
-          role: newRole
+          role: newRole,
+          isTeamLead: newIsTeamLead
         }),
         copied: false
       });
@@ -275,6 +293,7 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
       id: `tm-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
       fullName: cleanName,
       role: newRole,
+      ...(newIsTeamLead ? { isTeamLead: true } : {}),
       ...(provisionedUid ? { uid: provisionedUid } : {}),
       allowedSystems: effectiveAllowedSystems.length > 0 ? effectiveAllowedSystems : undefined
     };
@@ -290,7 +309,8 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
           uid: provisionedUid!,
           email: provisionedEmail,
           fullName: cleanName,
-          role: newRole
+          role: newRole,
+          ...(newIsTeamLead ? { isTeamLead: true } : {})
         }
       ]);
     }
@@ -312,7 +332,7 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
   const handleStartEdit = (m: TeamMember) => {
     setEditingMemberId(m.id);
     setEditingFullName(m.fullName);
-    setEditingRole(m.role);
+    setEditingRoleKey(getTeamRoleKey(m.role, m.isTeamLead));
     setEditingAllowedSystems(m.allowedSystems || []);
     setEditingAuthEmail('');
     setEditingAuthPassword('');
@@ -362,7 +382,8 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
         editingRole,
         editingRole !== 'admin' && editingAllowedSystems.length > 0
           ? editingAllowedSystems
-          : undefined
+          : undefined,
+        editingIsTeamLead
       );
       setIsProvisioningEditAuth(false);
       if (!provRes.ok) {
@@ -377,7 +398,8 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
           fullName: cleanName,
           email: linkedEmail,
           password: editingAuthPassword,
-          role: editingRole
+          role: editingRole,
+          isTeamLead: editingIsTeamLead
         }),
         copied: false
       });
@@ -385,7 +407,7 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
 
     const nextMembers = members.map((m) => {
       if (m.id !== id) return m;
-      return {
+      const updated: TeamMember = {
         ...m,
         fullName: cleanName,
         role: editingRole,
@@ -395,6 +417,12 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
             ? editingAllowedSystems
             : undefined
       };
+      if (editingIsTeamLead && editingRole !== 'admin') {
+        updated.isTeamLead = true;
+      } else {
+        delete updated.isTeamLead;
+      }
+      return updated;
     });
 
     if (linkedUid && linkedEmail) {
@@ -404,7 +432,8 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
           uid: linkedUid!,
           email: linkedEmail,
           fullName: cleanName,
-          role: editingRole
+          role: editingRole,
+          ...(editingIsTeamLead && editingRole !== 'admin' ? { isTeamLead: true } : {})
         }
       ]);
     }
@@ -866,44 +895,38 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
                             </p>
                           </div>
 
-                          {/* Edit Role */}
-                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                            <span className="text-xs font-bold text-slate-600 dark:text-slate-300 ml-1">
+                          {/* Edit Role (All 5 roles including QA Lead & Dev Lead) */}
+                          <div className="space-y-1.5 pt-1">
+                            <span className="block text-xs font-bold text-slate-600 dark:text-slate-300">
                               תפקיד:
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => setEditingRole('qa')}
-                              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                                editingRole === 'qa'
-                                  ? 'bg-sky-600 text-white shadow-xs'
-                                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
-                              }`}
-                            >
-                              בודק QA
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingRole('dev')}
-                              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                                editingRole === 'dev'
-                                  ? 'bg-purple-600 text-white shadow-xs'
-                                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
-                              }`}
-                            >
-                              מפתח
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingRole('admin')}
-                              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                                editingRole === 'admin'
-                                  ? 'bg-amber-600 text-white shadow-xs'
-                                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
-                              }`}
-                            >
-                              מנהל
-                            </button>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {TEAM_ROLE_OPTIONS.map((opt) => {
+                                const active = editingRoleKey === opt.key;
+                                return (
+                                  <button
+                                    key={opt.key}
+                                    type="button"
+                                    onClick={() => setEditingRoleKey(opt.key)}
+                                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                                      active
+                                        ? opt.key === 'admin'
+                                          ? 'bg-amber-600 text-white shadow-xs'
+                                          : opt.key === 'qa_lead'
+                                          ? 'bg-violet-600 text-white shadow-xs'
+                                          : opt.key === 'dev_lead'
+                                          ? 'bg-teal-600 text-white shadow-xs'
+                                          : opt.key === 'dev'
+                                          ? 'bg-emerald-600 text-white shadow-xs'
+                                          : 'bg-sky-600 text-white shadow-xs'
+                                        : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
+                                    }`}
+                                  >
+                                    {opt.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
 
                           {/* Edit Allowed Systems */}
@@ -923,7 +946,7 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
                                 }`}
                               >
                                 <span>
-                                  מערכות מורשות ({editingRole === 'dev' ? 'מפתח' : 'בודק QA'}):
+                                  מערכות מורשות ({getRoleDisplayLabel(editingRole, editingIsTeamLead)}):
                                 </span>
                                 <div className="flex gap-1.5">
                                   <button
@@ -1164,19 +1187,11 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
                         {/* Role Badge + Actions */}
                         <div className="flex items-center justify-end gap-2 shrink-0">
                           <span
-                            className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold whitespace-nowrap ${
-                              m.role === 'admin'
-                                ? 'bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800'
-                                : m.role === 'dev'
-                                ? 'bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800'
-                                : 'bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800'
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold whitespace-nowrap border ${
+                              getRoleBadgeStyle(m.role, m.isTeamLead).badge
                             }`}
                           >
-                            {m.role === 'admin'
-                              ? 'מנהל מערכת'
-                              : m.role === 'dev'
-                              ? 'מפתח'
-                              : 'בודק QA'}
+                            {getRoleDisplayLabel(m.role, m.isTeamLead, m.isSuperAdmin)}
                           </span>
 
                           {m.isSuperAdmin ? (
@@ -1310,43 +1325,41 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
                   <span>בחר תפקיד במערכת</span>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setNewRole('qa')}
-                    className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 border ${
-                      newRole === 'qa'
-                        ? 'bg-sky-600 text-white border-sky-600 shadow-xs'
-                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-sky-50 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    <ShieldCheck className="w-4 h-4 shrink-0" />
-                    <span>בודק QA</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setNewRole('dev')}
-                    className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 border ${
-                      newRole === 'dev'
-                        ? 'bg-purple-600 text-white border-purple-600 shadow-xs'
-                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-purple-50 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    <Code className="w-4 h-4 shrink-0" />
-                    <span>מפתח</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setNewRole('admin')}
-                    className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 border ${
-                      newRole === 'admin'
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {TEAM_ROLE_OPTIONS.map((opt) => {
+                    const active = newRoleKey === opt.key;
+                    const activeClasses =
+                      opt.key === 'admin'
                         ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
-                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-amber-50 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    <ShieldAlert className="w-4 h-4 shrink-0" />
-                    <span>מנהל</span>
-                  </button>
+                        : opt.key === 'qa_lead'
+                        ? 'bg-violet-600 text-white border-violet-600 shadow-xs'
+                        : opt.key === 'dev_lead'
+                        ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
+                        : opt.key === 'dev'
+                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                        : 'bg-sky-600 text-white border-sky-600 shadow-xs';
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => setNewRoleKey(opt.key)}
+                        className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 border ${
+                          active
+                            ? activeClasses
+                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {opt.role === 'admin' ? (
+                          <ShieldAlert className="w-4 h-4 shrink-0" />
+                        ) : opt.role === 'dev' ? (
+                          <Code className="w-4 h-4 shrink-0" />
+                        ) : (
+                          <ShieldCheck className="w-4 h-4 shrink-0" />
+                        )}
+                        <span className="truncate">{opt.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -1398,7 +1411,7 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
                   </div>
                 ) : newSystemsMode === 'all' ? (
                   <p className="text-xs text-slate-600 dark:text-slate-300">
-                    ל{newRole === 'dev' ? 'מפתח' : 'בודק'} תהיה גישה לכל המערכות הפעילות. אם ברצונך להגביל למערכת מסוימת — לחץ על <strong>בחירה ספציפית</strong>.
+                    ל{getRoleDisplayLabel(newRole, newIsTeamLead)} תהיה גישה לכל המערכות הפעילות. אם ברצונך להגביל למערכת מסוימת — לחץ על <strong>בחירה ספציפית</strong>.
                   </p>
                 ) : (
                   <div className="space-y-2 pt-1 animate-in fade-in">
@@ -1515,11 +1528,7 @@ export const AdminTeamModal: React.FC<AdminTeamModalProps> = ({
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                   אתה עומד למחוק את <strong>{memberToDelete.fullName}</strong> (
-                  {memberToDelete.role === 'admin'
-                    ? 'מנהל מערכת'
-                    : memberToDelete.role === 'dev'
-                    ? 'מפתח'
-                    : 'בודק QA'}
+                  {getRoleDisplayLabel(memberToDelete.role, memberToDelete.isTeamLead)}
                   ) מרשימת הצוות.
                 </p>
                 <p className="text-xs text-red-600 dark:text-red-400 font-medium">

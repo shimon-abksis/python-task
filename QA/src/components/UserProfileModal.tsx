@@ -16,11 +16,13 @@ import {
 import { STATUSES, STATUS_CONFIG, StdIssue, StdStatus, TeamRole } from '../types/std';
 import { formatHebrewDateTime } from './IssueCard';
 import { useModalUx } from '../utils/modalViewportAndBack';
+import { getRoleDisplayLabel } from '../utils/roleUtils';
 
 interface UserProfileModalProps {
   fullName: string;
   email?: string;
   role: TeamRole;
+  isTeamLead?: boolean;
   isAdmin: boolean;
   visibleSystems: string[];
   isAllSystemsAccess: boolean;
@@ -33,6 +35,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   fullName,
   email,
   role,
+  isTeamLead = false,
   isAdmin,
   visibleSystems,
   isAllSystemsAccess,
@@ -50,7 +53,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
-  const roleLabel = isAdmin ? 'מנהל מערכת' : role === 'dev' ? 'מפתח' : 'בודק QA';
+  const roleLabel = getRoleDisplayLabel(role, isTeamLead, isAdmin);
 
   const stats = useMemo(() => {
     const lowerName = fullName.trim().toLowerCase();

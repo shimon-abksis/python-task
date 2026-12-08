@@ -367,7 +367,7 @@ export const AdminReportTvMode: React.FC<AdminReportTvModeProps> = ({
       }
       role="dialog"
       aria-modal="true"
-      aria-label="מצב מצגת לטלוויזיה - דוח מנהלים"
+      aria-label="מצב מצגת לטלוויזיה - דוח התקדמות"
     >
       {/* Top Broadcast Header Bar (Compact, zero-scroll safe) */}
       <header
@@ -384,7 +384,7 @@ export const AdminReportTvMode: React.FC<AdminReportTvModeProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className={`text-base lg:text-lg font-black tracking-tight ${strongText}`}>
-                צב מן • דוח מנהלים
+                צב מן • דוח התקדמות
               </span>
               <span
                 className={`hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-extrabold border ${
